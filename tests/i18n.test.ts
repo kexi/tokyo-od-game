@@ -194,6 +194,30 @@ describe("index.html の翻訳対象", () => {
     for (const [, , key, text] of leaves) expect(squash(text), key).toBe(ja[key as keyof typeof ja]);
   });
 
+  it("shares the same title, description and game URL with crawlers before JavaScript runs", () => {
+    const tags = [...html.matchAll(/<meta\s+[^>]*>/g)].map(([tag]) => tag);
+    const content = (name: string) =>
+      tags.find((tag) => tag.includes('"' + name + '"'))?.match(/\scontent="([^"]+)"/)?.[1];
+    const url = html.match(/<link rel="canonical" href="([^"]+)"/)?.[1];
+    expect(url).toBe("https://kexi.github.io/tokyo-od-game/");
+    expect(html).toContain("<title>" + ja["app.title"] + "</title>");
+    expect(content("description")).toBe(ja["app.description"]);
+    for (const prefix of ["og", "twitter"]) {
+      expect(content(prefix + ":title")).toBe(ja["app.title"]);
+      expect(content(prefix + ":description")).toBe(ja["app.description"]);
+      expect(content(prefix + ":image")).toBe(url + "og.png");
+    }
+    expect(content("og:url")).toBe(url);
+    const schema = html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)?.[1];
+    expect(JSON.parse(schema ?? "null")).toMatchObject({
+      "@type": "VideoGame",
+      name: content("og:site_name"),
+      url,
+      image: content("og:image"),
+      description: ja["app.description"],
+    });
+  });
+
   it("offers each language, named in itself, on the title screen, the data notice and in 設定", () => {
     const buttons = [...html.matchAll(/<button[^>]*data-lang="(\w+)"[^>]*>([^<]*)</g)];
     // The title's bar, then the data notice's (src/dataNotice.ts: it covers the title as it asks).
@@ -218,6 +242,7 @@ describe("index.html の翻訳対象", () => {
 
 describe("画面への反映", () => {
   it("translates text and attributes, and redoes bound text, on a switch", () => {
+    const description = new FakeElement({ "data-i18n-content": "app.description" });
     const heading = new FakeElement({ "data-i18n": "settings.title" });
     const toolbar = new FakeElement({ "data-i18n-title": "toolbarTitle.settings" });
     const search = new FakeElement({ "data-i18n-placeholder": "title.start" });
@@ -226,7 +251,7 @@ describe("画面への反映", () => {
     plain.textContent = "そのまま";
     const status = new FakeElement({ "data-i18n": "loading.data" });
     bindText(asElement(status), () => t("loading.plateau", { percent: 7 }));
-    const dom = fakeRoot([heading, toolbar, search, close, plain, status]);
+    const dom = fakeRoot([description, heading, toolbar, search, close, plain, status]);
 
     applyI18n(dom);
     expect(heading.textContent).toBe("設定");
@@ -236,6 +261,7 @@ describe("画面への反映", () => {
 
     setLocale("en");
     applyI18n(dom);
+    expect(description.getAttribute("content")).toBe(en["app.description"]);
     expect(heading.textContent).toBe("Settings");
     expect(toolbar.getAttribute("title")).toBe("Settings (the game pauses while open)");
     expect(search.getAttribute("placeholder")).toBe("Start");
@@ -245,6 +271,7 @@ describe("画面への反映", () => {
 
     setLocale("zh");
     applyI18n(dom);
+    expect(description.getAttribute("content")).toBe(zh["app.description"]);
     expect(heading.textContent).toBe("设置");
     expect(status.textContent).toBe("正在加载 PLATEAU 3D 城市模型… 7%");
   });

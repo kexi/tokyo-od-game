@@ -19,10 +19,19 @@ import {
   STREET_VISIBILITY,
   StreetAir,
   streetHaze,
+  mistExtinction,
 } from "../src/world/streetAir";
 import { sampleOffset } from "../src/world/viewDepth";
 
 describe("the sunlight of the streets' air", () => {
+  it("covers open streets in low mist during snowfall and leaves the tunnel and clear sky alone", () => {
+    expect(mistExtinction(3.912 / 25000, 1)).toBe(0);
+    expect(mistExtinction(3.912 / 1300, 0)).toBe(0);
+    const snow = mistExtinction(3.912 / 1300, 1);
+    expect(snow).toBeGreaterThan(mistExtinction(3.912 / 4000, 1));
+    expect(mistExtinction(3.912 / 1300, 0.5)).toBe(snow / 2);
+    expect(Math.exp(-140 * mistExtinction(1, 1))).toBeGreaterThan(0.6);
+  });
   it("takes a share of the haze's sunlight back in the shade, and adds the streets' own haze in the sun", () => {
     expect(shaftWeight(0, 4, 1)).toBe(-SHADE_TAKEN);
     expect(shaftWeight(1, 4, 1)).toBe(4);

@@ -161,12 +161,13 @@ export const GHOSTS: ReadonlyArray<{
 
 /** The halo's radius round the sun (share of the picture's height) and its width. */
 export const HALO_RADIUS = 0.42;
-export const HALO_WIDTH = 0.018;
+export const HALO_WIDTH = 0.041;
 /** How far the halo's red ring lies outside it and its blue ring inside, as a share of its radius. */
-export const HALO_SPLIT = 0.02;
+export const HALO_SPLIT = 0.009;
 /** Exposed radiance at the brightest part of a ghost of gain 1, of the halo and of the starburst. */
-export const GHOST_GAIN = 0.55;
-export const HALO_GAIN = 0.12;
+// The original rainbow obscured whole rows of shop windows in backlit streets.
+export const GHOST_GAIN = 0.112;
+export const HALO_GAIN = 0.016;
 export const BURST_GAIN = 0.9;
 /** The lamps' ghosts at night (bloom.ts), as a share of the bloom chain's level they mirror… */
 export const LAMP_GHOSTS = 0.5;

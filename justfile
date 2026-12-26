@@ -1,3 +1,5 @@
+set positional-arguments
+
 # 利用できるレシピ一覧を表示する
 default:
     @just --list
@@ -8,7 +10,7 @@ configure-mac:
 
 # Web 版の道路計算を、Mac 版のアプリが読む 1 ファイルにまとめる（Web 版の道路の計算が変わったときだけ作り直す）
 build-web-roads:
-    @test -f .cache/shared-roads/web-roads.js -a -f .cache/shared-roads/web-roads.json -a -z "$(find src scripts/sharedRoads -name '*.ts' -newer .cache/shared-roads/web-roads.json -print -quit 2>/dev/null)" || pnpm exec tsx scripts/sharedRoads/build.ts .cache/shared-roads/web-roads.js
+    @test -f .cache/shared-roads/web-roads.js -a -f .cache/shared-roads/web-roads.json -a -z "$(find src scripts/sharedRoads -name '*.ts' -newer .cache/shared-roads/web-roads.json -print -quit 2>/dev/null)" || node --import tsx scripts/sharedRoads/build.ts .cache/shared-roads/web-roads.js
 
 # Metal 版を out/Tokyo Open Drive.app にまとめ、ローカル署名する
 build-mac: build-web-roads
@@ -406,30 +408,35 @@ install-deps:
 
 # 開発サーバを起動する
 serve-dev:
-    pnpm exec vite
+    node_modules/.bin/vite
 
 # 開発サーバーと Chrome で WebGPU のシェーダー・画素・モデル表示を検証する
 check-webgpu:
     node scripts/qa/webgpu.mjs
+
+# 開発サーバーを自動で起動し、ホットリロードなしで WebGPU の実機テストを行う
+verify-webgpu:
+    node scripts/qa/verifyWebGPU.mjs
+
 # 開発サーバを、data/expressway を計測のフォルダ dir（.cache/expressway-area/<label> など）から配って起動する（XW_DATA_DIR。道具も同じ変数で同じフォルダを読む。本番のビルドと serve-qa-bundle は public/data/expressway のまま）
 serve-expressway-data dir port="5173":
     XW_DATA_DIR={{ dir }} pnpm exec vite --port {{ port }} --strictPort
 
 # 本番ビルドを dist/ に出力する
 build-app:
-    pnpm exec vite build
+    node_modules/.bin/vite build
 
 # ビルド成果物をローカルで配信して確認する
 preview-app: build-app
-    pnpm exec vite preview
+    node_modules/.bin/vite preview
 
 # QA の計測用に、DEV のまま（import.meta.env.DEV が真、window.__game あり）公開の版と同じ設定で束ねて dist-qa/ に出す（DEV のときだけの __game・viewHooks の動的 import のため、チャンクの分け方は公開の版と違う）
 build-qa-bundle:
-    NODE_ENV=development pnpm exec vite build --mode development --outDir dist-qa --emptyOutDir
+    NODE_ENV=development node_modules/.bin/vite build --mode development --outDir dist-qa --emptyOutDir
 
 # build-qa-bundle の dist-qa/ を vite preview で配る（ページのログは .qa/logs へ）
 serve-qa-bundle port="4174":
-    pnpm exec vite preview --outDir dist-qa --port {{ port }} --strictPort
+    node_modules/.bin/vite preview --outDir dist-qa --port {{ port }} --strictPort
 
 # 東京都オープンデータ等を取得し public/data を再生成する（ライセンス検証込み）
 fetch-data:
@@ -562,9 +569,49 @@ mix-teaser-sound lang="en" base="http://localhost:5173/tokyo-od-game/":
 record-drive minutes="3" every="6" time="day":
     node scripts/qa/drive.mjs --minutes {{ minutes }} --every {{ every }} --time {{ time }}
 
+# 東京駅周辺の PLATEAU 建物の外周と棟 ID を抽出する
+make-tokyo-footprints:
+    node --import tsx scripts/qa/tokyoFootprints.ts
+
+# 東京駅の地上道路から見通せるビルと撮影角を決め、500 地点の確認表を作る
+make-tokyo-views:
+    node --import tsx scripts/qa/tokyoViews.ts
+
+# Keychain の鍵で東京駅の Street View 撮影位置との差をメモリ内で集計する
+check-tokyo-coverage:
+    node --import tsx scripts/qa/tokyoCoverage.ts
+
+# 実際に描かれたカメラの全地点の座標・方位・仰角・画角と読み込み完了を検証する
+check-tokyo-cameras:
+    node --import tsx scripts/qa/tokyoSurvey.ts
+
+# 東京駅周辺の 500 画角と積雪の定点写真をローカルで見比べる
+make-tokyo-album:
+    node --import tsx scripts/qa/tokyoAlbum.ts
+
+# 東京駅 500 地点の全周のカメラを再計算し、補足視点と冬景を含めて最新周の収束を確認する
+check-tokyo-review: check-tokyo-cameras
+    node --import tsx scripts/qa/tokyoAlbum.ts --require-converged
+
+# 既存の地上視点から 60 度刻みの全方位レビュー表を .qa/panorama/ へ書き出す
+make-panorama-views:
+    node --import tsx scripts/qa/panoramaViews.ts
+
+# macOS Keychain の鍵で全方位の代表地点の Street View 屋外撮影の有無だけを数える（手動、画像は取得しない）
+check-streetview-coverage:
+    node --import tsx scripts/qa/streetViewCoverage.ts
+
+# 撮影の完了した周を地区と方位で選び、前後を比較できるローカルの一覧を作る
+make-panorama-album:
+    node --import tsx scripts/qa/panoramaAlbum.ts
+
+# 全地区の最新画像・地点・方角・撮影条件とレビュー記録を再検証し、未収束なら失敗する
+check-panorama-review:
+    node --import tsx scripts/qa/panoramaAlbum.ts --require-converged
+
 # 視点表 scripts/qa/views/<name>.json の全視点をヘッドレス Chrome で撮り .qa/views/<name>/round-NN/ に画像・JSON・コンタクトシート・run.json・レビューの雛形を書く（多視点レビュー、開発サーバーが必要。失敗したコマがあれば終了コード 1。port を空にすると空きポートを探す）
 shoot-views name round="" base="http://localhost:5173/tokyo-od-game/" port="":
-    pnpm exec tsx scripts/qa/views.ts {{ name }} --base {{ base }} {{ if round != "" { "--round " + round } else { "" } }} {{ if port != "" { "--port " + port } else { "" } }}
+    node --import tsx scripts/qa/views.ts {{ quote(name) }} --base {{ quote(base) }} {{ if round != "" { "--round " + round } else { "" } }} {{ if port != "" { "--port " + port } else { "" } }}
 
 # 公開地図を記録しつつ Metal で固定視点を撮り、初回レビュー用の画像と測定値を残す
 record-mac-views tiles=".qa/mac/tiles": build-mac
@@ -576,7 +623,7 @@ shoot-mac-views tiles=".qa/mac/tiles": build-mac
 
 # 多視点レビューの .qa/reviews/<name>/round-NN.jsonl を各周の run.json と合わせて前の周と比べ、新規・消えた・持ち越しの指摘（diff-NN.json）と収束判定（verdict.json）を書く
 check-convergence name:
-    pnpm exec tsx scripts/qa/check-convergence.ts {{ name }}
+    node --import tsx scripts/qa/check-convergence.ts {{ quote(name) }}
 
 # 物の置き方のルール（X1〜X8: 標識・信号・街灯・電柱・街路樹・道端の物が、高速の床版・建物・横断歩道の渡り口・車道・鉄道の高架に入らない）を 9 地点の走るゲームで数え、.qa/sign-clash/<label>/ に地点ごとの違反（緯度経度つき）と summary.json を書く（just serve-dev が要る。only で地点を絞る: shibakoen,ginza4）
 check-sign-clashes label only="" base="http://localhost:5173/tokyo-od-game/":
@@ -594,7 +641,7 @@ render-sign-review:
 
 # アセット管理画面（3D モデルとテクスチャのプレビューとレビュー）を開発サーバーで開く
 open-assets:
-    pnpm exec vite --open /tokyo-od-game/assets.html
+    node_modules/.bin/vite --open /tokyo-od-game/assets.html
 
 # 最新のセッションのログを 1 行 1 イベントで末尾 n 行表示する（開発サーバーが .qa/logs に書いたもの）
 show-logs n="40":
@@ -1163,24 +1210,28 @@ measure-driver-worker:
 
 # 型チェックを行う
 check-types:
-    pnpm exec tsc --noEmit
+    node_modules/.bin/tsc --noEmit
 
-# リンターを実行する
-lint-code:
-    pnpm exec oxlint
+# リンターを実行する（ファイル指定時はその差分だけ）
+lint-code *files:
+    node_modules/.bin/oxlint "$@"
 
 # コードを整形する
 format-code:
-    pnpm exec oxfmt
+    node_modules/.bin/oxfmt
     just --fmt --unstable
 
 # 整形済みかを検査する
 check-format:
-    pnpm exec oxfmt --check
+    node_modules/.bin/oxfmt --check
+
+# コミット対象のファイルだけ整形済みかを検査する
+check-staged-format +files:
+    node_modules/.bin/oxfmt --check --no-error-on-unmatched-pattern "$@"
 
 # ユニットテストを実行する
-run-tests:
-    pnpm exec vitest run
+run-tests *files:
+    node_modules/.bin/vitest run {{ files }}
 
 # justfile の整形とレシピコメント必須を検査する
 lint-justfile:
@@ -1209,3 +1260,11 @@ fetch-sanotts:
 # 新規Chromeプロファイルで3言語の音声初期化・合成・WebAudio再生を実測する
 measure-tts:
     node scripts/qa/perf-tts.mjs
+
+# 同じ範囲の PLATEAU LOD1・LOD2 末端 b3dm から高層部の段差を抽出する
+build-building-tiers cache=".qa/tokyo-geometry":
+    node --import tsx scripts/buildBuildingTiers.ts "{{ cache }}"
+
+# PLATEAU の公開カタログで版を固定した高層部計測用の末端タイルを集める
+fetch-building-tiers cache=".qa/tokyo-geometry":
+    node --import tsx scripts/fetchBuildingTiers.ts "{{ cache }}"

@@ -269,7 +269,20 @@ export class Group extends Object3D {
   }
 }
 
+/** Horizontal patches of diffuse radiance in scene-linear units. */
+export type BouncePatch = {
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+  r: number;
+  g: number;
+  b: number;
+};
+export const MAX_BOUNCE_PATCHES = 8;
+
 export class Scene extends Object3D {
+  readonly bounce: BouncePatch[] = [];
   background: Color | null = null;
   environment: Texture | null = null;
   environmentIntensity = 1;

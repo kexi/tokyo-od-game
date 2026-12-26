@@ -4,6 +4,8 @@ import {
   CanvasTexture,
   Color,
   type InstancedMesh,
+  Matrix4,
+  type Quaternion,
   type BufferGeometry,
   type Material,
   Mesh,
@@ -16,6 +18,7 @@ import {
 import { RoadInstances } from "./roadInstances";
 import { FrameWork } from "../game/frameWork";
 import { RoadPlates } from "./roadPlates";
+import { reanchorBody } from "../physics/reanchor";
 import { PROP_GROUPS } from "../physics/groups";
 import type { AppliedRegulations, Crossing, StopLine } from "./regulations";
 import { signalKit, type Part } from "./signalModels";
@@ -34,7 +37,7 @@ import {
   type ArrowDirection,
   type LampColour,
 } from "../signals/heads";
-import { SIGNAL_MOUNTS } from "../signals/mounts";
+import { namePlateFraction, SIGNAL_MOUNTS } from "../signals/mounts";
 import { PED_HEAD_CLEAR, PED_NEAR_POLE, SIGNAL_POLE_KERB } from "../signs/mountAssumptions";
 import {
   groupsOf,
@@ -79,7 +82,8 @@ import {
   type Step,
 } from "../signals/plan";
 import { leftOf, type RoadGraph, type Segment } from "./roads";
-import { crosswalkBack, gapsOf, junctionClearance, MARKING } from "./roadMarkings";
+import { junctionStop } from "./junctionStop";
+import { laneLeftEdge } from "./laneChange";
 import { hasRoadside, isEnterable } from "./roadClass";
 import { DeckOverhead, MAX_MARGIN, poleReachesDeck } from "./deckOverhead";
 import { CrosswalkMouths, crosswalkMouthsOf } from "./crosswalkMouths";
@@ -103,7 +107,7 @@ export type Approach = {
   /** A signal, a 一時停止 (止まれ, 第43条), or the stop before a 踏切 (第33条第1項, `rail`). */
   kind: "signal" | "stop" | "rail";
   /**
-   * What the stop line is short of: a junction (the node at the segment's end; 一時停止 too), or
+   * What the stop line is short of: a junction (possibly after several short links; 一時停止 too), or
    * a 単路 crossing's crosswalk in the segment's middle (`node` is then the crosswalk's middle).
    */
   site: "junction" | "crossing" | "rail";
@@ -122,7 +126,7 @@ export type Approach = {
    */
   exitM: number;
   /**
-   * Metres from the stop line on to `node`, along the travel: the rest of the segment at a
+   * Metres from the stop line on to `node`, along the travel: the rest of the approach at a
    * junction, to the crosswalk's middle at a 単路 crossing. Why a field: readers that took the
    * node to be the segment's end (the autopilot's movement) were wrong at a crossing.
    */
@@ -142,9 +146,7 @@ export type Approach = {
 
 /**
  * One signal controller: its junction nodes, its 現示表 and the step it shows now. `step` is a cache
- * refreshed by TrafficControl.update for the controllers of the current network only: an Approach
- * kept from before a rebuild (streetLights.ts holds approaches between its own rebuilds) points at
- * a controller that is no longer updated, so its lamps and permits stay frozen until it is replaced.
+ * refreshed while either the active network or a lamp still on screen refers to the controller.
  */
 type Controller = {
   id: number;
@@ -304,6 +306,26 @@ type ButtonBox = {
   /** The walkers it calls (a 単路 crossing's run has one walk, so any group calls it). */
   walkers: GroupId;
 };
+
+export type SignalHeadDebug = {
+  id: number;
+  point: Vector3;
+  hasArrow: boolean;
+  mainLamps: number;
+};
+
+/** Segment IDs can be reused by the incoming roads before their signal heads have been built. */
+type DrawnSignals = {
+  controllers: Controller[];
+  lamps: InstancedMesh;
+  lampOwners: { approach: Approach; colour: LightState }[];
+  arrows: InstancedMesh | null;
+  arrowOwners: { approach: Approach; dir: ArrowDirection }[];
+  ped: { stop: InstancedMesh; go: InstancedMesh };
+  crossings: Approach[];
+  wait: InstancedMesh | null;
+  buttons: ButtonBox[];
+};
 const UP = new Vector3(0, 1, 0);
 
 /**
@@ -367,6 +389,18 @@ const POLE_STEPS_M = [-1, 1, -2, 2, -3, 3, 4, 5, 6, 7, 8];
  * pole stays by the kerb drawn alone. 12 m: the longest of the Mac's main arms but 11 (#332).
  */
 const ARM_MOST = 12;
+const HEAD_OFFSET = 0.35;
+
+/** Keep the whole housing over a travel lane even when the foot moves out to a traffic island. */
+function armShift(head: Vector3, pole: Vector3, left: Vector3, travel: Vector3, room: number) {
+  const delta = pole.clone().sub(head).setY(0);
+  const across = delta.dot(left);
+  const along = delta.dot(travel);
+  const outOfReach = across < 0 || Math.abs(along) >= ARM_MOST;
+  if (outOfReach) return null;
+  const shift = Math.max(0, across - Math.sqrt(ARM_MOST ** 2 - along ** 2));
+  return shift <= room ? shift : null;
+}
 /** How far round its corner (m) a 車両用 pole looks for a clear spot when none along its street is, and in how many directions. */
 const AROUND_M = 12;
 const AROUND_WAYS = 16;
@@ -485,16 +519,11 @@ export class TrafficControl {
   private meshes: InstancedMesh[] = [];
   private readonly instances = new RoadInstances();
   private controllers: Controller[] = [];
-  private lamps: InstancedMesh | null = null;
-  private lampOwners: { approach: Approach; colour: LightState }[] = [];
-  private arrowLamps: InstancedMesh | null = null;
-  private arrowOwners: { approach: Approach; dir: ArrowDirection }[] = [];
-  private pedLamps: { stop: InstancedMesh; go: InstancedMesh } | null = null;
+  private drawn: DrawnSignals | null = null;
   private pedOwners: PedHead[] = [];
   private buttons: ButtonBox[] = [];
   /** The records with an OSM traffic_signals:sound tag, for the crosswalks' 音響式 (buildModels). */
   private soundRecords: TaggedSignal[] = [];
-  private waitLamps: InstancedMesh | null = null;
   /**
    * Every controller's run by its key (`x:` and a hash of a 単路 crossing's OSM nodes' lon/lat, `j:`
    * and the smallest node hash of a junction), kept across rebuilds: a walk under way must not snap
@@ -565,7 +594,8 @@ export class TrafficControl {
     regs: AppliedRegulations | null,
     records: readonly SignalRecord[] = [],
   ): Generator<void | boolean> {
-    this.clear(true);
+    const replacing = graph !== null && regs !== null;
+    this.resetNetwork(true, replacing);
     if (!graph || !regs) {
       this.instances.end();
       this.platePool.end();
@@ -581,18 +611,20 @@ export class TrafficControl {
     this.buildCrossingSignals(graph, crossings.plans, crossings.skipped);
     this.buildStops(graph, regs, signalled);
     this.buildRailCrossings(graph);
-    for (const ap of this.approaches) {
-      const list = this.bySegment.get(ap.seg.id) ?? [];
-      list.push(ap);
-      this.bySegment.set(ap.seg.id, list);
-    }
+    for (const ap of this.approaches) this.indexApproach(ap.seg, ap);
     return this.modelSteps(graph, regs);
+  }
+
+  private indexApproach(seg: Segment, ap: Approach): void {
+    const list = this.bySegment.get(seg.id) ?? [];
+    list.push(ap);
+    this.bySegment.set(seg.id, list);
   }
 
   private *modelSteps(graph: RoadGraph | null, regs: AppliedRegulations | null): Generator<void | boolean> {
     if (!graph || !regs) return;
     yield* this.buildModels(graph, regs.crossings);
-    yield* this.buildNamePlates(graph, regs.junctionNames);
+    yield* this.buildNamePlates(regs.junctionNames);
     this.update(this.time);
     // What was kept drawn and not taken again goes now (retired by the pools).
     this.instances.end();
@@ -621,35 +653,36 @@ export class TrafficControl {
       if (!replay) this.advanceRun(c, seconds);
       this.refresh(c, seconds);
     }
-    const lamps = this.lamps;
-    if (!lamps) return;
+    const shown = this.drawn;
+    if (!shown) return;
+    // The outgoing lights can span a phase boundary while parking and kerbs are built.
+    // Read the shared schedule, but advance each run only on its active road network.
+    const replacing = shown.controllers !== this.controllers;
+    if (replacing) for (const c of shown.controllers) this.refresh(c, seconds);
+    const { lamps, arrows, ped, wait } = shown;
     const blinkOn = Math.floor(seconds * 2) % 2 === 0;
-    this.lampOwners.forEach(({ approach, colour }, i) => {
+    shown.lampOwners.forEach(({ approach, colour }, i) => {
       const lamp = LAMP_OF[this.state(approach)];
       const isLit = lamp.colour === colour && (!lamp.isFlashing || blinkOn);
       lamps.setColorAt(i, isLit ? LAMP_ON[colour] : LAMP_OFF);
     });
     if (lamps.instanceColor) lamps.instanceColor.needsUpdate = true;
-    const arrows = this.arrowLamps;
     if (arrows) {
-      this.arrowOwners.forEach(({ approach, dir }, i) => {
+      shown.arrowOwners.forEach(({ approach, dir }, i) => {
         const isLit = approach.controller?.step.arrows[approach.group]?.includes(dir) ?? false;
         arrows.setColorAt(i, isLit ? LAMP_ON.green : LAMP_OFF);
       });
       if (arrows.instanceColor) arrows.instanceColor.needsUpdate = true;
     }
-    const ped = this.pedLamps;
-    if (!ped) return;
-    this.pedOwners.forEach(({ seg, near }, i) => {
-      const light = this.pedLight(seg, near) ?? "stop";
+    shown.crossings.forEach((approach, i) => {
+      const light = this.walkLight(approach) ?? "stop";
       ped.stop.setColorAt(i, light === "stop" ? PED_ON.stop : LAMP_OFF);
       const isGo = light === "go" || (light === "flash" && blinkOn);
       ped.go.setColorAt(i, isGo ? PED_ON.go : LAMP_OFF);
     });
     for (const m of [ped.stop, ped.go]) if (m.instanceColor) m.instanceColor.needsUpdate = true;
-    const wait = this.waitLamps;
     if (!wait) return;
-    this.buttons.forEach(({ controller, walkers }, i) => {
+    shown.buttons.forEach(({ controller, walkers }, i) => {
       const isWaiting = controller.run.isWaiting(walkers, seconds);
       wait.setColorAt(i, isWaiting ? WAIT_ON : LAMP_OFF);
     });
@@ -744,7 +777,10 @@ export class TrafficControl {
    * nobody should start across.
    */
   pedLight(seg: Segment, near: Vector3): PedLight | null {
-    const best = this.governing(seg, near);
+    return this.walkLight(this.governing(seg, near));
+  }
+
+  private walkLight(best: Approach | null): PedLight | null {
     if (!best?.controller) return null;
     const walkers = best.controller.walkersAcross.get(best.group);
     return walkers === undefined ? "stop" : (best.controller.step.ped[walkers] ?? "stop");
@@ -879,7 +915,9 @@ export class TrafficControl {
   ): { approach: Approach; dist: number } | null {
     let best: { approach: Approach; dist: number } | null = null;
     for (const ap of this.bySegment.get(seg.id) ?? []) {
-      if (ap.dir !== dir || !accept(ap)) continue;
+      // A walk can share a controller with a stop on an earlier segment, but cars only stop once.
+      const applies = ap.seg.id === seg.id && ap.dir === dir && accept(ap);
+      if (!applies) continue;
       const dist = ap.at - s;
       if (dist < -0.5 || (best && dist >= best.dist)) continue;
       best = { approach: ap, dist };
@@ -924,10 +962,46 @@ export class TrafficControl {
     return new Set(junctions.map((a) => a.controller?.id)).size;
   }
 
+  reanchor(matrix: Matrix4, rotation: Quaternion): void {
+    this.instances.reanchor(matrix);
+    this.platePool.reanchor(matrix);
+    if (this.body) reanchorBody(this.body, matrix, rotation);
+    if (this.leavingBody) reanchorBody(this.leavingBody, matrix, rotation);
+  }
+
+  /** A survey must not pair the outgoing lenses with incoming approaches reusing their IDs. */
+  debugHeads(): SignalHeadDebug[] {
+    const shown = this.drawn;
+    if (!shown || shown.controllers !== this.controllers) return [];
+    const centres = new Map<number, SignalHeadDebug & { count: number }>();
+    const m = new Matrix4();
+    const lens = new Vector3();
+    const add = (mesh: InstancedMesh, owners: { approach: Approach }[], arrow: boolean) => {
+      mesh.updateWorldMatrix(true, false);
+      owners.forEach(({ approach: { id } }, i) => {
+        const head = centres.get(id) ?? { id, point: new Vector3(), hasArrow: false, mainLamps: 0, count: 0 };
+        mesh.getMatrixAt(i, m);
+        head.point.add(lens.setFromMatrixPosition(m).applyMatrix4(mesh.matrixWorld));
+        head.count++;
+        if (arrow) head.hasArrow = true;
+        else head.mainLamps++;
+        centres.set(id, head);
+      });
+    };
+    add(shown.lamps, shown.lampOwners, false);
+    if (shown.arrows) add(shown.arrows, shown.arrowOwners, true);
+    return [...centres.values()].map(({ point, count, ...head }) => ({
+      ...head,
+      point: point.divideScalar(count),
+    }));
+  }
+
   clear(reuse = false): void {
-    this.clearModels(reuse);
-    if (this.leavingBody) this.world.removeRigidBody(this.leavingBody);
-    this.leavingBody = null;
+    this.resetNetwork(reuse, false);
+  }
+
+  private resetNetwork(reuse: boolean, keepDrawn: boolean): void {
+    this.clearModels(reuse, keepDrawn);
     this.controllers = [];
     this.approaches = [];
     this.bySegment.clear();
@@ -945,21 +1019,21 @@ export class TrafficControl {
     // Geometry and materials belong to the shared signal kit: only the instances go.
     if (!isKeepingDrawn) for (const m of this.meshes) this.scene.remove(m);
     this.meshes = [];
-    this.lamps = null;
-    this.lampOwners = [];
-    this.arrowLamps = null;
-    this.arrowOwners = [];
-    this.pedLamps = null;
+    if (!isKeepingDrawn) this.drawn = null;
     this.pedOwners = [];
     this.signalPoles = [];
     this.standingPoles = [];
     this.poleOf.clear();
     this.crosswalkMouths = CrosswalkMouths.none;
     this.buttons = [];
-    this.waitLamps = null;
     if (!isKeepingDrawn) for (const p of this.plates) this.scene.remove(p);
     this.plates = [];
-    if (this.body && isKeepingDrawn) this.leavingBody = this.body;
+    if (!isKeepingDrawn && this.leavingBody) {
+      this.world.removeRigidBody(this.leavingBody);
+      this.leavingBody = null;
+    }
+    const keepBody = isKeepingDrawn && !this.leavingBody;
+    if (this.body && keepBody) this.leavingBody = this.body;
     else if (this.body) this.world.removeRigidBody(this.body);
     this.body = null;
   }
@@ -1155,12 +1229,13 @@ export class TrafficControl {
       const axisOf = (e: (typeof entries)[number]): 0 | 1 =>
         Math.abs(e.bearing.dot(main.bearing)) >= Math.SQRT1_2 ? 0 : 1;
       const nodes = c.nodes.map((n) => this.nodePos(graph, n)).filter((p): p is Vector3 => p !== null);
+      const stops = entries.map((e) => junctionStop(graph, regs, e));
       const { plan, groupOf, night, droppedArrows } = planForJunction(
-        entries.map((e) => ({
-          axis: axisOf(e),
-          lanes: laneUse.get(`${e.seg.id}/${e.dir}`),
-          bearingDeg: compassOf(e.bearing),
-        })),
+        entries.map((e, i) => {
+          const stop = stops[i] ?? e;
+          const lanes = laneUse.get(`${e.seg.id}/${e.dir}`) ?? laneUse.get(`${stop.seg.id}/${stop.dir}`);
+          return { axis: axisOf(e), lanes, bearingDeg: compassOf(e.bearing) };
+        }),
         junctionFacts(tagsNear(planRecords, nodes)),
       );
       this.droppedArrows += droppedArrows;
@@ -1180,35 +1255,24 @@ export class TrafficControl {
       this.refresh(c, this.time);
       this.controllers.push(c);
       entries.forEach((e, i) => {
-        const fromNode = junctionClearance(graph, e.node, e.seg) + 5;
-        const reach = fromNode + 15;
-        const jartic = this.jarticStop(regs.stopLines, e.seg, e.dir, reach);
-        // Unsurveyed: 2 m before the junction's surveyed 横断歩道, never on it.
-        const crosswalk = crosswalkBack(graph, e.seg, e.dir, regs, reach);
-        const beforeCrosswalk = crosswalk === null ? 0 : crosswalk + MARKING.crosswalkDepth / 2 + 2;
-        const back = jartic ?? outsideOtherRoads(graph, e.seg, e.dir, Math.max(fromNode, beforeCrosswalk));
-        if (back === null || e.seg.length - back < 1) return;
-        const ap = this.approach(
-          graph,
-          e.seg,
-          e.dir,
-          e.seg.length - back,
-          "signal",
-          c,
-          axisOf(e),
-          groupOf[i],
-        );
+        const stop = stops[i];
+        if (!stop) return;
+        const { seg, dir, at, before, downstream, clearance } = stop;
+        const ap = this.approach(graph, seg, dir, at, "signal", c, axisOf(e), groupOf[i]);
+        ap.node = this.nodePos(graph, e.node) ?? ap.node;
+        ap.toNodeM += downstream;
         const box = Math.max(0, ...nodes.map((p) => p.distanceTo(ap.node)));
         const lineM = ap.a.clone().add(ap.b).multiplyScalar(0.5).distanceTo(ap.node);
         ap.exitM = Math.max(25, box + 20, lineM + 10);
         // Beyond the crossing on the far-left corner: past the widest other road's kerb.
-        const nodePos = this.nodePos(graph, e.node) ?? ap.a;
-        this.setHead(
-          ap,
-          nodePos.clone().addScaledVector(ap.travel, junctionClearance(graph, e.node, e.seg) + 1),
-        );
+        const facing = downstream > 0 ? e.bearing : ap.travel;
+        this.setHead(ap, ap.node.clone().addScaledVector(facing, clearance + 1));
         this.approaches.push(ap);
-        taken.add(`${e.seg.id}/${e.dir}`);
+        taken.add(`${seg.id}/${dir}`);
+        for (const link of before) {
+          this.indexApproach(link.seg, ap);
+          taken.add(`${link.seg.id}/${link.dir}`);
+        }
       });
     }
     for (const key of this.runs.keys()) if (key.startsWith("j:") && !liveKeys.has(key)) this.runs.delete(key);
@@ -1399,18 +1463,6 @@ export class TrafficControl {
     return best;
   }
 
-  /** JARTIC stop line on this approach closest to the junction (distance from it), if any. */
-  private jarticStop(lines: StopLine[], seg: Segment, dir: 1 | -1, maxBack: number): number | null {
-    let best: number | null = null;
-    for (const l of lines) {
-      if (l.seg !== seg || l.dir !== dir) continue;
-      const back = seg.length - l.at;
-      if (back < 2 || back > maxBack) continue;
-      if (best === null || back < best) best = back;
-    }
-    return best;
-  }
-
   private buildStops(graph: RoadGraph, regs: AppliedRegulations, signalled: Set<string>): void {
     const seen = new Set<string>();
     for (const sign of regs.stopSigns) {
@@ -1511,7 +1563,7 @@ export class TrafficControl {
    */
   private setHead(ap: Approach, base: Vector3): void {
     ap.headBase = base;
-    ap.head = base.clone().add(leftOf(ap.travel, (ap.seg.line.width / 2) * 0.35));
+    ap.head = base.clone().add(leftOf(ap.travel, (ap.seg.line.width / 2) * HEAD_OFFSET));
   }
 
   // ---------- models ----------
@@ -1524,7 +1576,13 @@ export class TrafficControl {
 
   private *buildModels(graph: RoadGraph, crossings: Crossing[]): Generator<void | boolean> {
     const kit = signalKit();
-    if (!kit) return;
+    if (!kit) {
+      this.drawn = null;
+      return;
+    }
+    const lampOwners: DrawnSignals["lampOwners"] = [];
+    const arrowOwners: DrawnSignals["arrowOwners"] = [];
+    const walks: Approach[] = [];
     const signals = this.approaches.filter((a) => a.kind === "signal");
     const ground = (p: Vector3) => this.groundAt(p.x, p.z) ?? 0;
     const kerb = this.kerb;
@@ -1558,6 +1616,9 @@ export class TrafficControl {
       const head = ap.head;
       if (!headBase || !head) continue;
       const half = ap.seg.line.width / 2;
+      const left = leftOf(ap.travel, 1);
+      // A re-siting after buildings arrive must start at the same nominal lamp position.
+      head.copy(headBase).addScaledVector(left, half * HEAD_OFFSET);
       const armOf = (p: Vector3) => Math.hypot(head.x - p.x, head.z - p.z);
       // POLE_KERB behind the kerb drawn (down to POLE_KERB_LEAST on a narrow 歩道), else the 幅員's.
       const place = (by: KerbLine, isOffAsphalt: boolean) => {
@@ -1606,14 +1667,40 @@ export class TrafficControl {
         // Off the asphalt drawn only onto paving: other land may be a building's not loaded yet.
         const isBetter = around !== null && (along === null || by.isPaving(around.x, around.z));
         const base = isBetter ? around : (along ?? corner);
-        return { base, kerbM };
+        // At a wide junction the 12 m rings round the original corner can stop short of the
+        // island beside the final pole. The arm's reach is measured from the head, not that corner.
+        const paved = kerb.nearbyPaving(
+          graph,
+          base,
+          POLE_KERB_LEAST,
+          (p) => armOf(p) <= ARM_MOST && mouths.isClear(p.x, p.z, POLE_RADIUS) && !isInBuilding(p),
+        );
+        return paved ? { base: paved, kerbM: POLE_KERB_LEAST } : { base, kerbM };
       };
       let { base, kerbM } = place(kerb, true);
       // Off the asphalt drawn only while the arm stays in reach: moved there, 3 more arms grew past
       // ARM_MOST (Mac, #332: up to 18.5 m). Then where it stood by the kerb drawn alone, if shorter.
-      if (armOf(base) > ARM_MOST) {
+      const overlong = armOf(base) > ARM_MOST;
+      if (overlong) {
         const plain = place(kerb.withoutAsphalt(), false);
         if (armOf(plain.base) < armOf(base)) ({ base, kerbM } = plain);
+      }
+      const wideJunction = ap.site === "junction" && armOf(base) > ARM_MOST;
+      if (wideJunction) {
+        const room = laneLeftEdge(ap.seg) - (VEHICLE_HEAD.housing.wM * HEAD_SCALE) / 2 - half * HEAD_OFFSET;
+        const shiftFor = (p: Vector3) => armShift(head, p, left, ap.travel, room);
+        const island = kerb.nearbyPaving(
+          graph,
+          base,
+          POLE_KERB_LEAST,
+          (p) => shiftFor(p) !== null && mouths.isClear(p.x, p.z, POLE_RADIUS) && !isInBuilding(p),
+          5,
+        );
+        if (island) {
+          base = island;
+          kerbM = POLE_KERB_LEAST;
+        }
+        head.addScaledVector(left, shiftFor(base) ?? 0);
       }
       const g = ground(base);
       const armY = g + SIGNAL_HEIGHT + HEAD_HANG * HEAD_SCALE;
@@ -1658,11 +1745,11 @@ export class TrafficControl {
         o.updateMatrix();
         if (isArrow(lamp)) {
           arrowLamps.push(o.matrix.clone());
-          this.arrowOwners.push({ approach: ap, dir: arrowDirection(lamp) });
+          arrowOwners.push({ approach: ap, dir: arrowDirection(lamp) });
           continue;
         }
         lamps.push(o.matrix.clone());
-        this.lampOwners.push({ approach: ap, colour: lamp });
+        lampOwners.push({ approach: ap, colour: lamp });
       }
     }
 
@@ -1675,11 +1762,11 @@ export class TrafficControl {
     const waitLamps: Object3D["matrix"][] = [];
     for (const c of crossings) {
       yield;
-      if (this.pedLight(c.seg, c.pos) === null) continue;
       const governing = this.governing(c.seg, c.pos);
-      const controller = governing?.controller ?? null;
+      if (!governing?.controller) continue;
+      const controller = governing.controller;
       const sounds = this.soundsAt(c.pos, controller, sound);
-      const isScramble = controller !== null && diagonalOf(controller.day) !== null;
+      const isScramble = diagonalOf(controller.day) !== null;
       const calledWalkers = governing ? (controller?.walkersAcross.get(governing.group) ?? null) : null;
       const hasWalkButton = controller !== null && hasWalkButtons(controller);
       const { dir } = graph.sample(c.seg, c.s);
@@ -1743,6 +1830,7 @@ export class TrafficControl {
           o.updateMatrix();
           list.push(o.matrix.clone());
         }
+        walks.push(governing);
         this.pedOwners.push({
           seg: c.seg,
           near: c.pos,
@@ -1810,7 +1898,7 @@ export class TrafficControl {
       o.updateMatrix();
       return o.matrix.clone();
     });
-    this.body = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
+    this.body = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setEnabled(false));
     const decks = new DeckOverhead(graph);
     for (const { pos, height } of poles) {
       yield;
@@ -1830,38 +1918,35 @@ export class TrafficControl {
       );
     }
 
+    if (this.leavingBody) this.world.removeRigidBody(this.leavingBody);
+    this.leavingBody = null;
+    this.body.setEnabled(true);
     yield* this.instancedPart(kit.pole, poleMatrices, true);
     yield* this.instancedPart(kit.arm, arms, true);
     yield* this.instancedPart(kit.head, heads, true);
     // Only when a plan here has an arrow: no empty meshes (and no extra pipeline) elsewhere.
     if (arrowHeads.length > 0) yield* this.instancedPart(kit.headRightArrow, arrowHeads, true);
     yield* this.instancedPart(kit.pedHead, pedHeads, true);
-    const lampMesh = this.instanced(kit.lamp, kit.lens, lamps, false);
-    for (let i = 0; i < lamps.length; i++) lampMesh.setColorAt(i, LAMP_OFF);
-    this.lamps = lampMesh;
-    if (arrowLamps.length > 0) {
-      const arrowMesh = this.instanced(kit.arrowLamp, kit.lens, arrowLamps, false);
-      for (let i = 0; i < arrowLamps.length; i++) arrowMesh.setColorAt(i, LAMP_OFF);
-      this.arrowLamps = arrowMesh;
-    }
-    // Lit as now before the frame is drawn: made unlit, every light went dark for a frame (the
-    // Mac, each re-placing of the poles: main.ts replacePoles).
-    this.update(this.time, true);
-    yield true;
-    const stop = this.instanced(kit.pedLamp, kit.pedStop, pedStops, false);
-    const go = this.instanced(kit.pedLamp, kit.pedGo, pedGos, false);
-    for (let i = 0; i < pedStops.length; i++) {
-      stop.setColorAt(i, LAMP_OFF);
-      go.setColorAt(i, LAMP_OFF);
-    }
-    this.pedLamps = { stop, go };
-    this.update(this.time, true);
-    yield true;
-    if (boxes.length === 0) return;
-    yield* this.instancedPart(kit.buttonBox, boxes, true);
-    const wait = this.instanced(kit.waitLamp, kit.waitLens, waitLamps, false);
-    for (let i = 0; i < waitLamps.length; i++) wait.setColorAt(i, LAMP_OFF);
-    this.waitLamps = wait;
+    const hasButtons = boxes.length > 0;
+    if (hasButtons) yield* this.instancedPart(kit.buttonBox, boxes, true);
+
+    // Pool.take reuses live buffers. Install all the new lens positions, owners and colours
+    // without yielding so no frame can draw one junction's lights on another junction's heads.
+    this.drawn = {
+      controllers: this.controllers,
+      lamps: this.instanced(kit.lamp, kit.lens, lamps, false),
+      lampOwners,
+      arrows: arrowLamps.length ? this.instanced(kit.arrowLamp, kit.lens, arrowLamps, false) : null,
+      arrowOwners,
+      ped: {
+        stop: this.instanced(kit.pedLamp, kit.pedStop, pedStops, false),
+        go: this.instanced(kit.pedLamp, kit.pedGo, pedGos, false),
+      },
+      crossings: walks,
+      wait: hasButtons ? this.instanced(kit.waitLamp, kit.waitLens, waitLamps, false) : null,
+      buttons: this.buttons,
+    };
+    this.instances.end();
     this.update(this.time, true);
     yield true;
   }
@@ -1887,15 +1972,13 @@ export class TrafficControl {
    * 交差点名 plates: blue with white lettering (and the English name under it when OSM has one),
    * hung on each signal arm beside the head, facing the approaching driver.
    */
-  private *buildNamePlates(graph: RoadGraph, names: AppliedRegulations["junctionNames"]): Generator<void> {
+  private *buildNamePlates(names: AppliedRegulations["junctionNames"]): Generator<void> {
     if (names.length === 0) return;
     for (const ap of this.approaches) {
       yield;
       const isJunctionSignal = ap.kind === "signal" && ap.site === "junction";
       if (!isJunctionSignal) continue;
-      const node = ap.dir === 1 ? ap.seg.to : ap.seg.from;
-      const nodePos = this.nodePos(graph, node);
-      if (!nodePos) continue;
+      const nodePos = ap.node;
       let best: (typeof names)[number] | null = null;
       let bestD = 40;
       for (const n of names) {
@@ -1910,19 +1993,19 @@ export class TrafficControl {
       const base = this.poleOf.get(ap) ?? ap.headBase.clone().add(leftOf(ap.travel, half + POLE_KERB));
       const head = ap.head;
       const toHead = head.clone().sub(base).setY(0);
-      const armLen = toHead.length();
       const { name, en } = best;
       const plate = this.platePool.take(`${name}\n${en}`, () => namePlate(name, en));
       const width = (plate.geometry as BoxGeometry).parameters.width;
-      // Between the pole and the head when the arm is long enough, else above the head.
-      const room = armLen - (0.58 * HEAD_SCALE + 0.3);
+      const fraction = namePlateFraction(toHead.dot(leftOf(ap.travel, 1)), toHead.dot(ap.travel), width);
       const g = this.groundAt(base.x, base.z) ?? 0;
       const yaw = Math.atan2(-ap.travel.x, -ap.travel.z);
-      if (room > width + 0.4) {
-        const at = base.clone().addScaledVector(toHead.normalize(), room - width / 2);
+      const fitsBeside = fraction !== null;
+      if (fitsBeside) {
+        const at = base.clone().addScaledVector(toHead, fraction);
         plate.position.set(at.x, g + SIGNAL_HEIGHT + 0.05, at.z);
       } else {
-        plate.position.set(head.x, g + SIGNAL_HEIGHT + 0.95, head.z);
+        const halfHeight = (plate.geometry as BoxGeometry).parameters.height / 2;
+        plate.position.set(head.x, g + SIGNAL_HEIGHT + HEAD_HANG * HEAD_SCALE + halfHeight, head.z);
       }
       plate.rotation.y = yaw;
       this.scene.add(plate);
@@ -1937,7 +2020,10 @@ export class TrafficControl {
   ): Generator<boolean> {
     for (const { geometry, material } of part) {
       this.instanced(geometry, material, matrices, castShadow);
-      yield true;
+      // Spread first-time pipeline creation over frames. A replacement writes the live buffers,
+      // so it must finish the poles, housings and lenses before the next presentation.
+      const firstLoad = this.drawn === null;
+      if (firstLoad) yield true;
     }
   }
 
@@ -2085,23 +2171,4 @@ function namePlate(name: string, en: string): Mesh {
   ]);
   mesh.castShadow = true;
   return mesh;
-}
-
-/**
- * A guessed stop line `back` m before the node traffic on `seg` travelling `dir` heads into, moved
- * back out of any other road's carriageway it lies in (crossingGaps: the short links of a big
- * junction, or a main road whose guess reaches over a side road's) to 1 m before that carriageway.
- * Null where that leaves no room on the segment: that link is no approach of the junction.
- */
-function outsideOtherRoads(graph: RoadGraph, seg: Segment, dir: 1 | -1, back: number): number | null {
-  const gaps = gapsOf(graph, seg, []);
-  let moved = back;
-  for (;;) {
-    const s = dir === 1 ? seg.length - moved : moved;
-    const gap = gaps.find(([a, b]) => s >= a && s <= b);
-    if (!gap) return moved;
-    // Away from the node: towards s = 0 for traffic along the coordinates, else towards the end.
-    moved = dir === 1 ? seg.length - (gap[0] - 1) : gap[1] + 1;
-    if (moved > seg.length - 1) return null;
-  }
 }

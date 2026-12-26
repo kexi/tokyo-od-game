@@ -53,9 +53,10 @@ function drive(speed: number, coasting = false, hz = 60) {
   return { car, step, dt };
 }
 
-function stoppingDistance(coasting: boolean, hz: number, wetness: number, steer: number) {
+function stoppingDistance(coasting: boolean, hz: number, wetness: number, steer: number, snowCover = 0) {
   const { car, step, dt } = drive(80 / 3.6, coasting, hz);
   car.wetness = wetness;
+  car.snowCover = snowCover;
   const velocity = () =>
     coasting
       ? { x: Math.sin(car.yaw()) * car.forwardSpeed(), z: Math.cos(car.yaw()) * car.forwardSpeed() }
@@ -207,6 +208,16 @@ for (const coasting of [false, true]) {
           expect(car.controller.wheelSteering(0)).toBeCloseTo(right, 6);
           expect(car.controller.wheelSteering(1)).toBeCloseTo(left, 6);
         }
+      }
+    });
+
+    it("takes farther to stop on snow than in rain, with or without steering", () => {
+      for (const steer of [0, 1]) {
+        const wet = stoppingDistance(coasting, 60, 1, steer);
+        const packed = stoppingDistance(coasting, 60, 0, steer, 0.86);
+        const snow = stoppingDistance(coasting, 60, 0, steer, 1);
+        expect(packed).toBeGreaterThan(wet);
+        expect(snow).toBeGreaterThan(packed);
       }
     });
 

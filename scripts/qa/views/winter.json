@@ -1,0 +1,129 @@
+{
+  "name": "winter",
+  "description": "降雪・降り止んだ昼・夜で圧雪と雪解けの轍、白線、歩道の境界を見比べる。",
+  "defaults": {
+    "time": "day",
+    "moment": "2026-01-18T12:00:00+09:00",
+    "seed": 20260118,
+    "hide": ["traffic", "pedestrians"],
+    "quietS": 2,
+    "looks": [
+      {
+        "id": "fall",
+        "weather": "snow"
+      },
+      {
+        "id": "pack",
+        "weather": "snowpack"
+      },
+      {
+        "id": "night",
+        "time": "night",
+        "weather": "snow",
+        "moment": "2026-01-18T19:00:00+09:00"
+      }
+    ]
+  },
+  "sessions": [
+    {
+      "id": "marunouchi",
+      "start": [35.68043, 139.76424],
+      "views": [
+        {
+          "camera": "driver",
+          "id": "driver",
+          "at": {
+            "lat": 35.68043,
+            "lon": 139.76424,
+            "headingDeg": 284,
+            "lookAheadM": 40
+          },
+          "probes": [
+            {
+              "name": "road",
+              "rect": [0.21, 0.71, 0.79, 0.95]
+            }
+          ]
+        },
+        {
+          "camera": "free",
+          "id": "tread",
+          "eye": {
+            "lat": 35.68043,
+            "lon": 139.76424,
+            "h": 1.37
+          },
+          "lookAt": {
+            "lat": 35.680444,
+            "lon": 139.764175,
+            "h": 0
+          }
+        },
+        {
+          "camera": "overhead",
+          "id": "crossing",
+          "target": {
+            "point": {
+              "lat": 35.6805,
+              "lon": 139.76389
+            }
+          },
+          "altitudeM": 27,
+          "pitchDeg": 72
+        },
+        {
+          "camera": "pedestrian",
+          "id": "reverse",
+          "at": {
+            "lat": 35.68043,
+            "lon": 139.76424,
+            "headingDeg": 104,
+            "lookAheadM": 25
+          }
+        }
+      ]
+    },
+    {
+      "id": "chiba",
+      "start": [35.61225, 140.1165],
+      "looks": [
+        {
+          "id": "pack",
+          "weather": "snowpack"
+        },
+        {
+          "id": "dusk",
+          "time": "evening",
+          "weather": "snow",
+          "moment": "2026-01-18T16:30:00+09:00"
+        }
+      ],
+      "views": [
+        {
+          "camera": "driver",
+          "id": "station",
+          "at": {
+            "lat": 35.61225,
+            "lon": 140.1165,
+            "headingDeg": 291,
+            "lookAheadM": 40
+          }
+        },
+        {
+          "camera": "free",
+          "id": "sidewalk",
+          "eye": {
+            "lat": 35.61225,
+            "lon": 140.1165,
+            "h": 2.5
+          },
+          "lookAt": {
+            "lat": 35.61232,
+            "lon": 140.11633,
+            "h": 0
+          }
+        }
+      ]
+    }
+  ]
+}

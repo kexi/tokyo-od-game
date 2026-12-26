@@ -117,6 +117,107 @@ describe("the kerb drawn (KerbLine, W7)", () => {
   });
 });
 
+const islandFixture = () => {
+  const { graph, seg } = setUp(() => 12);
+  const { pos, dir } = graph.sample(seg, 200);
+  const foot = pos.clone().add(new Vector3(0, 0, -(8 + SIGN_KERB.value)));
+  const island = (x: number, z: number) =>
+    x >= foot.x + 1.2 && x <= foot.x + 3.8 && z <= foot.z - 1 && z >= foot.z - 4;
+  const kerb = new KerbLine(island, () => true);
+  const regs: AppliedRegulations = {
+    crossings: [],
+    signs: [SIGN.noParking, SIGN.noStopping].map((type) => ({
+      type,
+      value: 0,
+      pos: foot.clone(),
+      travel: dir.clone(),
+      seg,
+      s: 200,
+      dir: 1,
+    })),
+    turnRules: [],
+    stopLines: [],
+    stopSigns: [],
+    signals: [],
+    junctionNames: [],
+    footbridges: [],
+    laneUse: [],
+    hasMarkings: false,
+  };
+  return { graph, kerb, regs, foot, dir };
+};
+
+describe("a kerb round a tapered corner, off the asphalt drawn", () => {
+  it("keeps a post's stack, faces and regulation points when the perpendicular misses the island", () => {
+    const { graph, regs, kerb, foot, dir } = islandFixture();
+    const original = gatherPosts(graph, regs, []);
+    const moved = gatherPosts(graph, regs, [], kerb);
+    expect(moved).toHaveLength(1);
+    expect(moved[0].plates).toEqual(original[0].plates);
+    expect(moved[0].plates).toHaveLength(2);
+    expect(moved[0].travel).toEqual(dir);
+    expect(kerb.isPaving(moved[0].pos.x, moved[0].pos.z)).toBe(true);
+    expect(moved[0].pos.x - foot.x).toBeCloseTo(2);
+    expect(moved[0].pos.z - foot.z).toBeCloseTo(-2);
+    expect(regs.signs.every((s) => s.pos.equals(foot))).toBe(true);
+  });
+
+  it("leaves room for a signal pole and keeps a stop plate by its line", () => {
+    const { graph, regs, kerb, foot, dir } = islandFixture();
+    const [first] = gatherPosts(graph, regs, [], kerb);
+    const pole = { pos: first.pos, travel: dir, armY: 5, kerbM: 0.5, minBottomM: 0 };
+    const [next] = gatherPosts(graph, regs, [], kerb, [pole]);
+    expect(kerb.isPaving(next.pos.x, next.pos.z)).toBe(true);
+    expect(next.pos.distanceTo(pole.pos)).toBeGreaterThanOrEqual(0.6);
+    const stop = { ...regs, signs: [{ ...regs.signs[0], type: SIGN.stop }] };
+    expect(gatherPosts(graph, stop, [], kerb)[0].pos).toEqual(foot);
+  });
+
+  it("keeps the post when the only paving is in a crosswalk mouth", () => {
+    const { graph, regs, kerb, foot } = islandFixture();
+    const seg = graph.segments[0];
+    const s = 203.5;
+    const signs = regs.signs.map((sign) => ({ ...sign, travel: sign.travel.clone().multiplyScalar(-1) }));
+    const crossings = [{ seg, s, pos: graph.sample(seg, s).pos.clone() }];
+    const mouths = crosswalkMouthsOf(graph, crossings, kerb);
+    const [usual] = gatherPosts(graph, { ...regs, signs }, [], kerb);
+    expect(mouths.isClear(usual.pos.x, usual.pos.z, 0.35)).toBe(false);
+    const [clear] = gatherPosts(graph, { ...regs, signs, crossings }, [], kerb);
+    expect(clear.plates).toEqual(usual.plates);
+    expect(clear.pos).toEqual(foot);
+  });
+
+  it("won't move to unknown land, to an island too narrow for the foot or past the arm's reach", () => {
+    const { graph, regs, kerb, foot } = islandFixture();
+    const bare = new KerbLine(
+      () => false,
+      () => true,
+    );
+    const thin = new KerbLine(
+      (x, z) => kerb.isPaving(x, z) && x < foot.x + 2,
+      () => true,
+    );
+    for (const line of [bare, thin, kerb.withoutAsphalt()])
+      expect(gatherPosts(graph, regs, [], line)[0].pos).toEqual(foot);
+    const head = foot.clone().add(new Vector3(0, 0, 11));
+    expect(kerb.nearbyPaving(graph, foot, 0.5, (p) => p.distanceTo(head) <= 12)).toBeNull();
+  });
+
+  it("won't cross a narrow street to use the opposite kerb, even if the destination is clear", () => {
+    const graph = new RoadGraph([street(0, 400, 4.3)], frame);
+    const foot = new Vector3(200, 0, -2.75);
+    const kerb = new KerbLine(
+      (_x, z) => z >= 2.2,
+      () => true,
+    );
+    const opposite = new Vector3(200, 0, 2.75);
+    expect(kerb.inRoad(graph, opposite, 0.3)).toBe(false);
+    expect(kerb.nearbyPaving(graph, foot, 0.5, () => true, 6)).toBeNull();
+  });
+});
+
+const asphalt = (_x: number, z: number) => Math.abs(z) < 12;
+
 describe("street lamps and sign posts behind the kerb drawn", () => {
   it("stand the lamps SETBACK behind the kerb drawn, not 2–3 m into the 歩道", () => {
     const { graph, kerbAt, kerb } = setUp((h) => h + 0.1);
@@ -212,7 +313,6 @@ describe("street lamps and sign posts behind the kerb drawn", () => {
     const { pos, dir } = graph.sample(seg, 200);
     // PLATEAU 車道部 drawn 4 m past the 幅員's edge (8 m), its 歩道 from 12 m to 16 m: past the
     // kerb scan's reach (wanted − kerbM + 3 = 11 m), so only the asphalt step finds it.
-    const asphalt = (_x: number, z: number) => Math.abs(z) < 12;
     const withPaving = new KerbLine((_x, z) => Math.abs(z) >= 12 && Math.abs(z) <= 16, asphalt);
     expect(withPaving.across(seg, pos, dir, 1, 8 + 1.2, 1.2, 0.5)).toBeCloseTo(9.2, 5);
     const stepped = withPaving.across(seg, pos, dir, 1, 8 + 1.2, 1.2, 0.5, true);

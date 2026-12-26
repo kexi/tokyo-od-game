@@ -21,6 +21,7 @@ import {
   SAG_RATIO,
 } from "../src/world/polesAssumptions";
 import { RoadGraph, type RoadLine } from "../src/world/roads";
+import { KerbLine } from "../src/world/kerbLine";
 import { carriagewayWidth } from "../src/world/laneChange";
 import { isDrivable } from "../src/world/roadClass";
 import { placeFrame, roadsOf, tileData } from "./roadFixtures";
@@ -124,6 +125,61 @@ describe("which streets carry poles (幹線と無電柱化の地区は除く)", 
   it("puts none on a bridge or a street that is not on the ground", () => {
     expect(planPoles(new RoadGraph([{ ...ew(6), bridge: true }], frame)).poles).toHaveLength(0);
     expect(streetWithoutPoles({ ...ew(6), structure: "viaduct", level: 1 })).toBe("none");
+  });
+});
+
+const byKerb = (edge: number) =>
+  new KerbLine(
+    (_x, z) => Math.abs(z) >= edge,
+    (_x, z) => Math.abs(z) < edge,
+  );
+
+describe("utility poles on PLATEAU streets", () => {
+  const graph = new RoadGraph([ew(9)], frame);
+  const nominal = planPoles(graph);
+
+  it.each([8.5, 4.7])("moves a foot overlapping the carriageway to paving at %s m", (edge) => {
+    const { poles, spans } = planPoles(graph, { kerb: byKerb(edge) });
+    expect(poles.map((p) => p.s)).toEqual(nominal.poles.map((p) => p.s));
+    expect(spans).toHaveLength(nominal.spans.length);
+    for (const p of poles) {
+      expect(Math.abs(p.z) - edge).toBeCloseTo(POLE_SETBACK.value, 1);
+      expect(Math.abs(p.z) - POLE_SPEC.radiusGround).toBeGreaterThan(edge);
+      expect(Math.hypot(p.ax, p.az)).toBeCloseTo(1);
+      expect(p.half + p.setback).toBeCloseTo(Math.abs(p.z), 1);
+      expect(p.canMoveIn).toBe(false);
+    }
+  });
+
+  it("checks for other furniture at the new kerb", () => {
+    const kerb = byKerb(8.5);
+    const blocked = planPoles(graph, { kerb }).poles[3];
+    const { poles } = planPoles(graph, { kerb, furniture: [blocked] });
+    expect(poles).toHaveLength(nominal.poles.length);
+    for (const p of poles)
+      expect(Math.hypot(p.x - blocked.x, p.z - blocked.z)).toBeGreaterThanOrEqual(FURNITURE_CLEARANCE.value);
+  });
+
+  it("keeps clear shoulders and only allows the building fallback if the whole foot remains clear", () => {
+    const clear = planPoles(graph, { kerb: byKerb(4) });
+    expect(clear.poles).toEqual(nominal.poles);
+    expect(clear.poles.every((p) => p.canMoveIn)).toBe(true);
+    const close = planPoles(graph, { kerb: byKerb(4.45) });
+    expect(close.poles.map((p) => p.z)).toEqual(nominal.poles.map((p) => p.z));
+    expect(close.poles.some((p) => p.canMoveIn)).toBe(false);
+    const narrow = planPoles(new RoadGraph([ew(4.3)], frame));
+    expect(narrow.poles.some((p) => p.canMoveIn)).toBe(false);
+  });
+
+  it("leaves an all-asphalt junction without poles or dangling spans", () => {
+    const kerb = new KerbLine(
+      () => false,
+      () => true,
+    );
+    const { poles, spans, skipped } = planPoles(graph, { kerb });
+    expect(poles).toHaveLength(0);
+    expect(spans).toHaveLength(0);
+    expect(skipped.carriageway).toBe(nominal.poles.length);
   });
 });
 

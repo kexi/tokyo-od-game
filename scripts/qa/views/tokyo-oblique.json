@@ -1,0 +1,91 @@
+{
+  "name": "tokyo-oblique",
+  "description": "八重洲の遮蔽2地点を地上2.5mで補足。同じ棟を別の道路位置から確認し、元の地点から通りの見通しも確かめる。",
+  "defaults": {
+    "moment": "2026-12-19T11:00:00+09:00",
+    "time": "day",
+    "weather": "clear",
+    "seed": 20261219,
+    "quietS": 0.65,
+    "hide": ["traffic", "pedestrians"],
+    "width": 1152,
+    "height": 648,
+    "fov": 54
+  },
+  "sessions": [
+    {
+      "id": "s21",
+      "start": [35.6812359, 139.7706599],
+      "views": [
+        {
+          "id": "p219-building",
+          "camera": "free",
+          "eye": {
+            "lat": 35.6798995,
+            "lon": 139.772048,
+            "h": 2.5,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.6799627,
+            "lon": 139.7719169,
+            "h": 7.32,
+            "ref": "ground"
+          },
+          "note": "bldg_78676440-457f-4398-b63b-140becd4fe97"
+        },
+        {
+          "id": "p219-road",
+          "camera": "free",
+          "eye": {
+            "lat": 35.6798529,
+            "lon": 139.7715151,
+            "h": 2.5,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.6800053,
+            "lon": 139.7711147,
+            "h": 3.5,
+            "ref": "ground"
+          },
+          "note": "同じ位置で通りの見通しを確認"
+        },
+        {
+          "id": "p287-building",
+          "camera": "free",
+          "eye": {
+            "lat": 35.6807997,
+            "lon": 139.770246,
+            "h": 2.5,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.6807374,
+            "lon": 139.7699717,
+            "h": 11.52,
+            "ref": "ground"
+          },
+          "note": "bldg_3eb7da23-0722-4af0-82ce-813d0aa10ff2"
+        },
+        {
+          "id": "p287-road",
+          "camera": "free",
+          "eye": {
+            "lat": 35.6805634,
+            "lon": 139.7698191,
+            "h": 2.5,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.6807951,
+            "lon": 139.7694806,
+            "h": 2.5,
+            "ref": "ground"
+          },
+          "note": "同じ位置で通りの見通しを確認"
+        }
+      ]
+    }
+  ]
+}

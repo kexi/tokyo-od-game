@@ -1,6 +1,7 @@
 import { texturedParts } from "../src/world/modelParts";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import RAPIER from "@dimforge/rapier3d-compat";
 import {
@@ -18,6 +19,8 @@ import {
 } from "../src/gpu";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { GRAPHICS } from "../src/device";
+import { decodeDraco, type DracoModule } from "../src/gpu/decodeDraco";
+import { GLTFLoader } from "../src/gpu/gltf";
 import { FrameWork } from "../src/game/frameWork";
 import { LocalFrame } from "../src/geo/frame";
 import { BICYCLE_PARKING_STANDARDS, BICYCLE_SPACE, PAVEMENT_LEFT } from "../src/law/bicycleParkingStandards";
@@ -37,6 +40,7 @@ import { ALWAYS } from "../src/time/ruleTime";
 import { packFacade } from "../src/world/facadeData";
 import { S, USES } from "../src/world/districtRules";
 import { Kerbside, SOLID, frontOf, spotTexture, type KerbsideDeps } from "../src/world/kerbside";
+import { kerbsideDetail } from "../src/world/kerbsideDetail";
 import {
   BIKE_RACK,
   FENCE,
@@ -82,8 +86,10 @@ import {
   roadsideEdge,
   seedOf,
   sizeOf,
+  specOf,
   storefrontAt,
   type KerbItem,
+  type KerbKind,
   type KerbWorld,
   type KerbsideInput,
   type KerbsidePlan,
@@ -1833,6 +1839,57 @@ describe("in the world (Kerbside)", () => {
   );
 
   it(
+    "merges the fittings into the shipped kerbside meshes, leaving the distant machines and lit windows alone",
+    as("full", async () => {
+      const draco: DracoModule = await createRequire(import.meta.url)("draco3dgltf").createDecoderModule({});
+      const loader = new GLTFLoader().setDRACOLoader({ decode: async (data) => decodeDraco(draco, data) });
+      vi.stubGlobal("createImageBitmap", async () => ({ width: 1, height: 1 }));
+      try {
+        const { scene: kerbside } = await loader.parseAsync(
+          readFileSync(join(ROOT, "public/models/kerbside.glb")),
+        );
+        const standIns = await models();
+        const { scene } = await setUp(ew(4.3), { models: async () => ({ ...standIns, kerbside }) });
+        const parts = scene.children.filter(
+          (m): m is InstancedMesh => m instanceof Mesh && "isInstancedMesh" in m,
+        );
+        const machine = texturedParts(kerbside.getObjectByName("Vending")!).find(
+          ({ material }) => material.name === "StreetParts",
+        )!;
+        const detail = kerbsideDetail("vending", machine.material.name)!;
+        const windows = parts.filter(
+          ({ material }) => (material as MeshStandardMaterial).name === "VendingDisplay",
+        );
+        expect(windows).toHaveLength(4);
+        expect(windows.every(({ geometry }) => geometry.index!.count === 6)).toBe(true);
+        for (const near of [true, false]) {
+          const count = machine.geometry.index!.count + (near ? detail.index!.count : 0);
+          const matches = parts.filter(
+            (m) =>
+              m.castShadow === near && m.material === machine.material && m.geometry.index!.count === count,
+          );
+          expect(matches).toHaveLength(1);
+        }
+        for (const name of ["KeiWagon", "KeiWagonFar"]) {
+          const wheel = texturedParts(kerbside.getObjectByName(name)!).find(
+            ({ material }) => material.name === "StreetParts",
+          )!;
+          const close = name === "KeiWagon";
+          const extra = close ? kerbsideDetail("kei", wheel.material.name)!.index!.count : 0;
+          const matches = parts.filter(
+            (m) =>
+              m.material === machine.material &&
+              m.geometry.index!.count === wheel.geometry.index!.count + extra,
+          );
+          expect(matches, name).toHaveLength(close ? 1 : 2);
+        }
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    }),
+  );
+
+  it(
     "has every part in the scene for precompile, underground, and takes them away at the first frame",
     as("off", async () => {
       const { scene, kerbside, run } = await setUp(ew(4.3));
@@ -2129,6 +2186,66 @@ describe("the light a vending machine throws on the ground", () => {
 describe("the models", () => {
   const glb = readFileSync(join(ROOT, "public/models/kerbside.glb"));
   const json = JSON.parse(glb.subarray(20, 20 + glb.readUInt32LE(12)).toString("utf8"));
+
+  it("keeps all 26 sets of street fittings inside the collision envelopes and the existing texture sheets", () => {
+    const nodes = {
+      kei: "KeiWagon",
+      vending: "Vending",
+      bin: "RecycleBin",
+      bike: "ParkedBike",
+      pot: "PotPlant",
+      planter: "Planter",
+      aircon: "AirCon",
+      garbageNet: "GarbageNet",
+      garbageBox: "GarbageBox",
+      noboriA: "NoboriPole",
+      noboriB: "NoboriPole",
+      standBoard: "StandBoard",
+      postbox: "PostBox",
+      awningRed: "AwningRed",
+      awningGreen: "AwningGreen",
+      awningPlain: "AwningPlain",
+      shutter: "Shutter",
+      goodsFruit: "GoodsFruit",
+      goodsWagon: "GoodsWagon",
+      fence: "Fence",
+      roadworks: "Roadworks",
+      bikeRack: "BikeRack",
+      taxiSign: "TaxiSign",
+      mapBoard: "MapBoard",
+      mirrorPole: "MirrorPole",
+      mirrorFace: "MirrorHead",
+    } satisfies Record<Exclude<KerbKind, "sedan">, string>;
+    for (const [kind, name] of Object.entries(nodes) as [KerbKind, string][]) {
+      const node = json.nodes.find((n: { name: string }) => n.name === name);
+      const materials: string[] = json.meshes[node.mesh].primitives.map(
+        (p: { material: number }) => json.materials[p.material].name,
+      );
+      const fitted = materials.flatMap((material) => {
+        const g = kerbsideDetail(kind, material);
+        if (!g) return [];
+        const faces = g.index!.count / 3;
+        expect(faces, kind).toBeGreaterThan(0);
+        expect(faces, kind).toBeLessThanOrEqual(material === "StreetsideSigns" ? 72 : 512);
+        return [g];
+      });
+      expect(fitted, kind).toHaveLength(1);
+      const [g] = fitted;
+      const { width, height, ...size } = KERBSIDE_SPEC[specOf(kind)];
+      const depth = "length" in size ? size.length : size.depth;
+      g.computeBoundingBox();
+      const { min, max } = g.boundingBox!;
+      expect(Math.max(-min.x, max.x), kind).toBeLessThanOrEqual(width / 2 + 1e-6);
+      expect(Math.max(-min.z, max.z), kind).toBeLessThanOrEqual(depth / 2 + 1e-6);
+      expect(min.y, kind).toBeGreaterThanOrEqual(-1e-6);
+      expect(max.y, kind).toBeLessThanOrEqual(height + 1e-6);
+      expect(
+        g.getAttribute("uv").array.every((v) => v > 0 && v < 1),
+        kind,
+      ).toBe(true);
+      expect(g.getAttribute("normal").array.every(Number.isFinite), kind).toBe(true);
+    }
+  });
 
   it("were built from the sizes the game places them by", () => {
     const bytes = readFileSync(join(ROOT, KERBSIDE_SPEC_PATH));

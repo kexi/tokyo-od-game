@@ -93,6 +93,8 @@ export class ChainSpots {
   private furniture = new Map<string, Array<[number, number]>>();
   private readonly body: RAPIER.RigidBody;
   private readonly mesh: Mesh<BufferGeometry, MeshStandardNodeMaterial>;
+  /** The façade must not hang unrelated names over a chain's own sign. */
+  frontBands: readonly BoxPart[] = [];
   /** What of the models lies on the picture of worn stuff (postLook.ts): posts, kerbs, frames. */
   private worn: Mesh | null = null;
   private models: ChainParts | null = null;
@@ -338,9 +340,12 @@ export class ChainSpots {
     this.lastFill.copy(eye);
     const sheet: Chunk[] = [];
     const worn: Chunk[] = [];
+    const bands: BoxPart[] = [];
     for (const place of this.places) {
       const away = Math.hypot(place.x - eye.x, place.z - eye.z);
       if (away >= DRAW_RADIUS || place.built === null) continue;
+      const band = place.built === "front" && place.parts.find((part) => part.role === "band");
+      if (band) bands.push(band);
       if (this.models && away < MODEL_REACH) {
         place.written.near ??= writePlace(place.parts, place.spot, this.models);
         sheet.push(place.written.near.sheet);
@@ -350,6 +355,8 @@ export class ChainSpots {
       place.written.far ??= boxes(place);
       sheet.push(place.written.far);
     }
+    const changed = this.frontBands.length !== bands.length || bands.some((b, i) => b !== this.frontBands[i]);
+    if (changed) this.frontBands = bands;
     refit(this.mesh, sheet, joined);
     if (this.worn) refit(this.worn, worn, (c) => joined(c, { glow: wornStuff.attribute, gloss: GLOSS }));
   }
@@ -433,6 +440,7 @@ export class ChainSpots {
   private clear(): void {
     for (const place of this.places) this.unsolid(place);
     this.places = [];
+    this.frontBands = [];
     this.isDirty = true;
   }
 }

@@ -22,6 +22,7 @@ import { holdShadows, sceneTarget, type FrameComposer } from "../render/frame";
 import { SignedBasicMaterial } from "../render/untonemapped";
 import { withSceneMatrices } from "../render/sceneMatrices";
 import { wearCabin } from "./cabinWear";
+import { detailCabin } from "./cabinDetail";
 import { RainGlass, WIPER_BLADES } from "./rainGlass";
 import { sharedDraco } from "../render/draco";
 import { MirrorUpdates } from "./mirrorUpdates";
@@ -122,6 +123,7 @@ export class Cockpit {
         if (!(o instanceof Mesh)) return;
         o.material = Array.isArray(o.material) ? o.material.map(seeThrough) : seeThrough(o.material);
       });
+      detailCabin(this.root);
       wearCabin(this.root);
       // A column tilt, if any, takes the stalks with it.
       for (const name of ["SteeringWheel", "Stalk_Indicator", "Stalk_Wiper"]) {
@@ -298,6 +300,7 @@ export class Cockpit {
     wipers: number;
     /** Rainfall, mm/h (0 when dry). */
     rainMmH: number;
+    snowy: boolean;
     /** 0 by day, 1 at night: how much the drops catch nearby lights. */
     night: number;
   }): void {
@@ -322,6 +325,7 @@ export class Cockpit {
     this.lamp("Lamp_TurnR", opts.right && blink);
     this.lamp("Lamp_HighBeam", opts.highBeam);
     this.lamp("Lamp_Parking", opts.parkingBrake);
+    if (opts.snowy) this.rain.sim.clearWater();
     this.updateWipers(opts.dt, opts.wipers, opts.rainMmH, opts.kmh / 3.6);
     this.rain.glow = opts.night;
   }

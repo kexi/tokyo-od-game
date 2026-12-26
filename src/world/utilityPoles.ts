@@ -41,6 +41,8 @@ import { postParts } from "./postLook";
 import { sharedDraco } from "../render/draco";
 import { retireObject } from "../render/retire";
 import { DeckOverhead, MAX_MARGIN, poleReachesDeck } from "./deckOverhead";
+import { KerbLine } from "./kerbLine";
+import { carriagewayWidth } from "./laneChange";
 import { postPart } from "./signClash/gather";
 import type { ClashPart } from "./signClash/rules";
 import { POSTER_REACH, PolePosters } from "./polePosters";
@@ -121,6 +123,10 @@ export type PoleSite = {
   az: number;
   /** Half the street's GSI 幅員: the road edge is this far from the centreline. */
   half: number;
+  /** Beyond the GSI edge in metres, including the step out onto PLATEAU's paving. */
+  setback: number;
+  /** A later building may take this spot. Only move in if the foot will still clear the road. */
+  canMoveIn: boolean;
   /** The street it stands on, the station along it, and the side (+1 left of the points' order). */
   seg: Segment;
   s: number;
@@ -141,6 +147,8 @@ export type PoleSpan = { a: number; b: number; crossing: boolean; overhead: numb
 export type PolePlan = { poles: PoleSite[]; spans: PoleSpan[]; skipped: Record<SkipReason, number> };
 
 export type PlanInput = {
+  /** PLATEAU's carriageways, junctions and the paving drawn over them. */
+  kerb?: KerbLine;
   /** Sign posts, signal poles, lamps, hydrants: kept FURNITURE_CLEARANCE away. */
   furniture?: readonly Obstacle[];
   /** 横断歩道 centres: kept CROSSWALK_CLEARANCE away. */
@@ -253,6 +261,20 @@ const SHIFTS = [0, 3, -3, 6, -6];
 /** Pole radius at the ground plus a little: what must stay off another street's carriageway. */
 const FOOT = POLE_SPEC.radiusGround + 0.1;
 
+// The centre alone misses a foot straddling a kerb. The four probes enclose the
+// collider even where the edge crosses it diagonally (FOOT / √2 > radiusGround).
+function onAsphalt(kerb: KerbLine, x: number, z: number): boolean {
+  const isUnknown = kerb === KerbLine.none;
+  if (isUnknown) return false;
+  return (
+    kerb.isOnAsphalt(x, z) ||
+    kerb.isOnAsphalt(x + FOOT, z) ||
+    kerb.isOnAsphalt(x - FOOT, z) ||
+    kerb.isOnAsphalt(x, z + FOOT) ||
+    kerb.isOnAsphalt(x, z - FOOT)
+  );
+}
+
 /**
  * Stations along a street `length` long for spacing `spacing`, kept `fromReach` / `toReach` clear of
  * its ends (a junction's corner; 0 at a free end or a join). As many as the lamps' stations() would
@@ -324,6 +346,7 @@ export function planPoles(graph: PlaceGraph, input: PlanInput = {}): PolePlan {
  * streets meeting there (no span over MAX_SPAN, none across an arterial).
  */
 export function* planPoleSteps(graph: PlaceGraph, input: PlanInput = {}): Generator<void, PolePlan> {
+  const kerb = input.kerb ?? KerbLine.none;
   const districts = input.districts ?? POLE_FREE_DISTRICTS.value;
   const skipped = Object.fromEntries(SKIP_REASONS.map((r) => [r, 0])) as Record<SkipReason, number>;
   const furniture = new PointGrid();
@@ -347,6 +370,7 @@ export function* planPoleSteps(graph: PlaceGraph, input: PlanInput = {}): Genera
     return widest + CORNER_CLEARANCE.value + 0.5;
   };
   const probe = new Vector3();
+  const moved = new Vector3();
   const out = new Vector3();
   const crosswalkAt = new Vector3();
   for (const seg of graph.segments) {
@@ -363,11 +387,12 @@ export function* planPoleSteps(graph: PlaceGraph, input: PlanInput = {}): Genera
     const fromReach = cornerReach(seg.from, seg);
     const toReach = cornerReach(seg.to, seg);
     const along = poleStations(seg.length, POLE_SPACING.value, fromReach, toReach);
-    const lateral = half + POLE_SETBACK.value;
+    const wanted = half + POLE_SETBACK.value;
     for (const s0 of along) {
       let first: SkipReason | null = null;
       let site: PoleSite | null = null;
       for (const shift of SHIFTS) {
+        let lateral = wanted;
         const s = s0 + shift;
         const isOff = s < 0.5 || s > seg.length - 0.5;
         if (isOff) continue;
@@ -377,10 +402,25 @@ export function* planPoleSteps(graph: PlaceGraph, input: PlanInput = {}): Genera
           const { pos, dir } = graph.sample(seg, s);
           leftOf(dir, side * lateral, out);
           probe.set(pos.x + out.x, 0, pos.z + out.z);
-          if (graph.carriagewaysAt(probe, FOOT).length > 0) return "carriageway" as const;
+          const crossesStreet = graph.carriagewaysAt(probe, FOOT).length > 0;
+          if (crossesStreet) return "carriageway" as const;
+          // At 高円寺駅 the actual carriageway reaches almost 4 m past the GSI edge.
+          // Keep clear shoulders unchanged; only step out onto known paving.
+          const onRoad = onAsphalt(kerb, probe.x, probe.z);
+          if (onRoad) {
+            const setback = POLE_SETBACK.value;
+            lateral = kerb.across(seg, pos, dir, side, wanted, setback, setback, true);
+            const noPavingAhead = lateral <= wanted;
+            if (noPavingAhead) return "carriageway" as const;
+            leftOf(dir, side * lateral, out);
+            probe.set(pos.x + out.x, 0, pos.z + out.z);
+            const isBlocked =
+              onAsphalt(kerb, probe.x, probe.z) || graph.carriagewaysAt(probe, FOOT).length > 0;
+            if (isBlocked) return "carriageway" as const;
+          }
           // A crosswalk on this street (its centre on the centreline) closer along it than the clearance.
           const isByCrosswalk = crosswalks
-            .within(probe.x, probe.z, half + CROSSWALK_CLEARANCE.value + 2)
+            .within(probe.x, probe.z, lateral + CROSSWALK_CLEARANCE.value + 2)
             .some((c) => {
               const on = graph.nearestOn(seg, crosswalkAt.set(c.x, 0, c.z));
               return on.dist < half + 1 && Math.abs(on.s - s) < CROSSWALK_CLEARANCE.value;
@@ -398,6 +438,19 @@ export function* planPoleSteps(graph: PlaceGraph, input: PlanInput = {}): Genera
         }
         const ax = -out.x / lateral;
         const az = -out.z / lateral;
+        // Check in this plan's frame: a reanchor before the building arrives
+        // would put a late query outside the original kerb index.
+        const inward = POLE_SETBACK.value - MOVE_IN_SETBACK.value;
+        moved.set(probe.x + ax * inward, 0, probe.z + az * inward);
+        const canMoveIn =
+          lateral === wanted &&
+          !onAsphalt(kerb, moved.x, moved.z) &&
+          graph
+            .carriagewaysAt(moved, FOOT)
+            .every(
+              ({ seg: road }) =>
+                graph.nearestOn(road, moved).dist >= carriagewayWidth(road) / 2 + POLE_SPEC.radiusGround,
+            );
         const seed = hashUnit(seg.line.coords[0] * 1e5 + s, seg.line.coords[1] * 1e5 + side);
         const armEnd = POLE_SPEC.high.armCentre + POLE_SPEC.high.armLength / 2;
         site = {
@@ -406,6 +459,8 @@ export function* planPoleSteps(graph: PlaceGraph, input: PlanInput = {}): Genera
           ax,
           az,
           half,
+          setback: lateral === wanted ? POLE_SETBACK.value : lateral - half,
+          canMoveIn,
           seg,
           s,
           side,
@@ -723,8 +778,6 @@ type Pole = PoleSite & {
   ground: number | null;
   hidden: boolean;
   collider: RAPIER.Collider | null;
-  /** Across the street from its station (m from the road edge): moved in when the spot is built on. */
-  setback: number;
   /** Wire tiles its spans are drawn in; `home` is the one its 引込線 are drawn in. */
   tiles: Set<Tile>;
   home: Tile | null;
@@ -758,8 +811,6 @@ type Tile = {
 
 /** Wire tiles (m). */
 const TILE = 150;
-/** Setbacks tried, behind the road edge first (m); the second stands right at the edge. */
-const SETBACKS = [POLE_SETBACK.value, MOVE_IN_SETBACK.value];
 /** Room for the near parts' instances (poles within POLE_LOD.near): grown when outrun. */
 const NEAR_CAPACITY = 512;
 /** Where the stand-in instances wait until the first refill (below any street). */
@@ -820,7 +871,8 @@ export class UtilityPoles {
     const part = (name: string): Part => {
       const o = gltf.scene.getObjectByName(name);
       if (!o) throw new Error(`utility_pole.glb has no ${name}`);
-      return postParts(o);
+      // All seven meshes share the pole's origin at the pavement, even the hardware high above it.
+      return postParts(o, { stands: true });
     };
     this.kit = {
       body: part("PoleBody"),
@@ -980,7 +1032,6 @@ export class UtilityPoles {
       ground: this.deps.groundAt(site.x, site.z),
       hidden: this.deps.isCut?.(site.x, site.z) ?? false,
       collider: null,
-      setback: SETBACKS[0],
       tiles: new Set<Tile>(),
       home: null,
     }));
@@ -1342,21 +1393,23 @@ export class UtilityPoles {
     }
   }
 
-  /** Try the setbacks nearer the road; hide the pole when none is open. */
+  /** A building arrived. Use only the fallback checked against the road at planning time. */
   private moveIn(pole: Pole): void {
-    for (const setback of SETBACKS) {
-      if (setback >= pole.setback) continue;
+    if (pole.canMoveIn) {
+      const setback = MOVE_IN_SETBACK.value;
       const shift = pole.setback - setback;
       const x = pole.x + pole.ax * shift;
       const z = pole.z + pole.az * shift;
       const g = this.deps.groundAt(x, z);
-      if (g === null) continue;
-      if (!this.deps.isOpen(x, z, g)) continue;
-      pole.x = x;
-      pole.z = z;
-      pole.ground = g;
-      pole.setback = setback;
-      return;
+      const isFree = g !== null && this.deps.isOpen(x, z, g) && !this.deps.isCut?.(x, z);
+      if (isFree) {
+        pole.x = x;
+        pole.z = z;
+        pole.ground = g;
+        pole.setback = setback;
+        pole.canMoveIn = false;
+        return;
+      }
     }
     pole.hidden = true;
   }

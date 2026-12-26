@@ -12,6 +12,8 @@ import {
 } from "../src/gpu";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { LocalFrame } from "../src/geo/frame";
+import { KerbLine } from "../src/world/kerbLine";
+import { laneLeftEdge } from "../src/world/laneChange";
 import type { AppliedRegulations } from "../src/world/regulations";
 import { RoadGraph, type RoadLine } from "../src/world/roads";
 import { LAMP_COLOURS } from "../src/signals/heads";
@@ -92,7 +94,7 @@ function build(
     if (!(mesh instanceof InstancedMesh)) throw new Error("no instanced mesh");
     return mesh;
   };
-  return { scene, world, control, meshOf, graph, side, crossingPos: regs.crossings[0].pos };
+  return { scene, world, control, meshOf, graph, regs, side, crossingPos: regs.crossings[0].pos };
 }
 
 const OFF = new Color(LAMP_COLOURS.off);
@@ -132,6 +134,78 @@ function driverCamera(ap: Approach): PerspectiveCamera {
   camera.updateMatrixWorld();
   return camera;
 }
+
+describe("driving across a road tile boundary", () => {
+  it("retires the last pole, housing and lit lenses in one frame on leaving a junction", () => {
+    const { scene, world, control, meshOf, graph, regs } = build();
+    try {
+      const heads = meshOf(kit.head[0].material);
+      const lenses = meshOf(kit.lens);
+      const poles = meshOf(kit.pole[0].material);
+      const count = (mesh: InstancedMesh) => (mesh.parent === scene && mesh.visible ? mesh.count : 0);
+      const check = () => {
+        expect(count(lenses)).toBe(count(heads) * 3);
+        expect(count(poles) > 0).toBe(count(lenses) > 0);
+      };
+      const steps = control.setNetwork(graph, { ...regs, signals: [], crossings: [] });
+      const shift = new Matrix4().makeTranslation(500, 1, -300);
+      control.reanchor(shift, new Quaternion());
+      for (const mesh of [heads, lenses, poles]) expect(mesh.position.x).toBe(500);
+      world.forEachRigidBody((body) => expect(body.translation().x).toBe(500));
+      expect(count(lenses)).toBe(12);
+      for (const _ of steps) check();
+      check();
+      expect(count(lenses)).toBe(0);
+      expect(world.colliders.len()).toBe(0);
+    } finally {
+      world.free();
+    }
+  });
+
+  it("keeps poles, lit lenses and their phases on screen across every frame of a network change", () => {
+    const { scene, world, control, meshOf, graph, regs } = build();
+    try {
+      const heads = meshOf(kit.head[0].material);
+      const lenses = meshOf(kit.lens);
+      const pedestrian = meshOf(kit.pedStop);
+      const poles = world.colliders.len();
+      const lit = () => Array.from({ length: lenses.count }, (_, i) => isLit(lenses, i));
+      const initial = lit();
+      const snapshot = control.debugHeads();
+      expect(snapshot).toHaveLength(4);
+      expect(snapshot.every((head) => head.mainLamps === 3 && !head.hasArrow)).toBe(true);
+      snapshot[0].point.set(0, 0, 0);
+      expect(control.debugHeads()[0].point.y).toBeGreaterThan(4);
+      const check = () => {
+        for (const mesh of [heads, lenses, pedestrian]) {
+          expect(mesh.parent === scene && mesh.visible).toBe(true);
+          expect(mesh.count).toBeGreaterThan(0);
+        }
+        expect(lit().filter(Boolean)).toHaveLength(4);
+        expect(world.colliders.len()).toBeGreaterThanOrEqual(poles);
+      };
+      const steps = control.setNetwork(graph, regs);
+      expect(control.debugHeads()).toEqual([]);
+      // The game also builds parking and kerbs before it can start the model generator.
+      check();
+      for (let i = 0; i <= CYCLE; i++) {
+        control.update(i);
+        check();
+        if (i === CYCLE / 2) expect(lit()).not.toEqual(initial);
+      }
+      for (const _ of steps) check();
+      check();
+      expect(world.colliders.len()).toBe(poles);
+      expect(world.bodies.len()).toBe(1);
+      expect(control.debugHeads()).toHaveLength(4);
+      control.rebuild(null, null);
+      expect(scene.children).toHaveLength(0);
+      expect(world.bodies.len()).toBe(0);
+    } finally {
+      world.free();
+    }
+  });
+});
 
 describe("施行令第3条 in the run-time placement, projected to a driver's view", () => {
   it("lights, for every approach, the right-hand lamp of its head in red, the middle in yellow, the left in green (横型は右から赤・黄・青)", () => {
@@ -308,6 +382,47 @@ const rightLaneOn =
 const westMain = rightLaneOn((s) => s.line.width === 12 && s.pts[s.pts.length - 1].x < s.pts[0].x);
 /** A 40 m wide main road (a boulevard) across the 8 m side road: the side road's stop lines stand 26.5 m out. */
 const wideLines: RoadLine[] = lines.map((l) => (l.width === 12 ? { ...l, width: 40 } : l));
+it("keeps the head over its lanes when a 40 m street needs a pole on an island farther out", () => {
+  const roads = wideLines.map((line): RoadLine =>
+    line.width === 40
+      ? {
+          ...line,
+          section: {
+            lanes: 3,
+            laneWidth: 3.25,
+            shoulderL: 0.5,
+            shoulderR: 0.5,
+            median: 4.6,
+            basis: "jartic",
+          },
+        }
+      : line,
+  );
+  const { world, control, graph, regs } = build(() => [], roads);
+  try {
+    const onIsland = (x: number, z: number) => Math.abs(z) > 22 && Math.abs(z) < 25 && Math.abs(x) <= 10;
+    control.kerb = new KerbLine(onIsland, () => true);
+    const locations = () => {
+      for (const _ of control.rebuildModels(graph, regs)) {
+        // Install every part before measuring the arm.
+      }
+      const signals = control.approaches.filter((ap) => ap.kind === "signal");
+      const arms = signals.flatMap((ap, i) => {
+        if (ap.seg.line.width !== 40 || !ap.head) return [];
+        const pole = control.signalPoles[i].pos;
+        expect(onIsland(pole.x, pole.z)).toBe(true);
+        expect(Math.hypot(ap.head.x - pole.x, ap.head.z - pole.z)).toBeLessThanOrEqual(12.001);
+        expect(Math.abs(ap.head.z) + 0.74).toBeLessThanOrEqual(laneLeftEdge(ap.seg));
+        return [ap.head.toArray()];
+      });
+      expect(arms).toHaveLength(2);
+      return arms;
+    };
+    expect(locations()).toEqual(locations());
+  } finally {
+    world.free();
+  }
+});
 const southSide = rightLaneOn((s) => s.line.width === 8 && s.pts[s.pts.length - 1].z > s.pts[0].z);
 
 /** Clock time at which `ap`'s controller is `into` seconds into the first step `pick` finds. */

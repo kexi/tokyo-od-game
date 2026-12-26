@@ -212,6 +212,8 @@ describe("ニュースのテロップ", () => {
 
   it("tells sun from cloud by the sunshine, and only rain or not at night", () => {
     expect(skyOf(weather({ raining: true }))).toBe("雨");
+    expect(skyOf(weather({ fixedSky: true, snow: "snow" }))).toBe("降雪");
+    expect(skyOf(weather({ fixedSky: true, snow: "snowpack" }))).toBe("積雪");
     expect(skyOf(weather({ sun1h: 0.8 }))).toBe("晴れ");
     expect(skyOf(weather({ sun1h: 0 }))).toBe("くもり");
     expect(skyOf(weather({ night: true, sun1h: 0 }))).toBe("雨なし");

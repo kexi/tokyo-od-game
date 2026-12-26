@@ -14,6 +14,16 @@ import {
 
 const luma = (c: { r: number; g: number; b: number }) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
 
+it("snow returns more daylight to downward faces without changing exposure or adding a night glow", () => {
+  const road = lightBalance(45, 0.5);
+  const snow = lightBalance(45, 0.5, 1);
+  expect(luma(snow.hemiGround)).toBeGreaterThan(luma(road.hemiGround));
+  expect(luma(snow.sunlitGround)).toBeGreaterThan(luma(road.sunlitGround));
+  expect(snow.hemiSky).toEqual(road.hemiSky);
+  expect(snow.exposure).toBe(road.exposure);
+  expect(lightBalance(-18, 0, 1)).toEqual(lightBalance(-18, 0));
+});
+
 describe("air mass towards the sun (Kasten & Young)", () => {
   it("is 1 overhead, about 5.6 at 10° and about 38 on the horizon", () => {
     expect(airMass(90)).toBeCloseTo(1, 3);

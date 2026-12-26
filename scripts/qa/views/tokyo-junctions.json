@@ -1,0 +1,198 @@
+{
+  "name": "tokyo-junctions",
+  "description": "八重洲中央口前・大手町駅前・呉服橋の車道と歩道から、信号灯器・交差点名板・支持柱・横断歩道・周囲の建物を北から60度ごとに確認する。",
+  "defaults": {
+    "moment": "2026-12-19T11:00:00+09:00",
+    "time": "day",
+    "weather": "clear",
+    "seed": 20261219,
+    "quietS": 3,
+    "settleTimeoutS": 120,
+    "width": 1280,
+    "height": 720,
+    "fov": 54,
+    "hide": ["traffic", "pedestrians"]
+  },
+  "sessions": [
+    {
+      "id": "yaesu",
+      "start": [35.68031, 139.76912],
+      "views": [
+        {
+          "id": "view-yaesu-000",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.68031,
+            "lon": 139.76912,
+            "headingDeg": 0
+          }
+        },
+        {
+          "id": "view-yaesu-060",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.68031,
+            "lon": 139.76912,
+            "headingDeg": 60
+          }
+        },
+        {
+          "id": "view-yaesu-120",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.68031,
+            "lon": 139.76912,
+            "headingDeg": 120
+          }
+        },
+        {
+          "id": "view-yaesu-180",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.68031,
+            "lon": 139.76912,
+            "headingDeg": 180
+          }
+        },
+        {
+          "id": "view-yaesu-240",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.68031,
+            "lon": 139.76912,
+            "headingDeg": 240
+          }
+        },
+        {
+          "id": "view-yaesu-300",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.68031,
+            "lon": 139.76912,
+            "headingDeg": 300
+          }
+        }
+      ]
+    },
+    {
+      "id": "otemachi",
+      "start": [35.6844, 139.76567],
+      "views": [
+        {
+          "id": "view-otemachi-000",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.6844,
+            "lon": 139.76567,
+            "headingDeg": 0
+          }
+        },
+        {
+          "id": "view-otemachi-060",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.6844,
+            "lon": 139.76567,
+            "headingDeg": 60
+          }
+        },
+        {
+          "id": "view-otemachi-120",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.6844,
+            "lon": 139.76567,
+            "headingDeg": 120
+          }
+        },
+        {
+          "id": "view-otemachi-180",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.6844,
+            "lon": 139.76567,
+            "headingDeg": 180
+          }
+        },
+        {
+          "id": "view-otemachi-240",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.6844,
+            "lon": 139.76567,
+            "headingDeg": 240
+          }
+        },
+        {
+          "id": "view-otemachi-300",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.6844,
+            "lon": 139.76567,
+            "headingDeg": 300
+          }
+        }
+      ]
+    },
+    {
+      "id": "gofuku",
+      "start": [35.683302, 139.77075],
+      "views": [
+        {
+          "id": "view-gofuku-000",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.683302,
+            "lon": 139.77075,
+            "headingDeg": 0
+          }
+        },
+        {
+          "id": "view-gofuku-060",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.683302,
+            "lon": 139.77075,
+            "headingDeg": 60
+          }
+        },
+        {
+          "id": "view-gofuku-120",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.683302,
+            "lon": 139.77075,
+            "headingDeg": 120
+          }
+        },
+        {
+          "id": "view-gofuku-180",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.683302,
+            "lon": 139.77075,
+            "headingDeg": 180
+          }
+        },
+        {
+          "id": "view-gofuku-240",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.683302,
+            "lon": 139.77075,
+            "headingDeg": 240
+          }
+        },
+        {
+          "id": "view-gofuku-300",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.683302,
+            "lon": 139.77075,
+            "headingDeg": 300
+          }
+        }
+      ]
+    }
+  ]
+}

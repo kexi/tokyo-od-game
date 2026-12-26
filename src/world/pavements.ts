@@ -1,5 +1,6 @@
 import RAPIER from "@dimforge/rapier3d-compat";
 import { FrameWork } from "../game/frameWork";
+import { islandCovers, type LonLat } from "./openStructures";
 import { roadGeometrySteps } from "./roadGeometrySteps";
 import { updateRoadGeometry } from "./roadGeometry";
 import { reanchorBody } from "../physics/reanchor";
@@ -162,6 +163,18 @@ export function uniquePolygons<P extends { kind?: string; rings: readonly (reado
 
 export class PavementTiles {
   private readonly cache = new Map<string, Promise<TranTile | null>>();
+
+  /** Reuse the road load, including in-flight tiles. A building never requests a new tile. */
+  async isOnIsland(hull: LonLat[]): Promise<boolean> {
+    const first = hull[0];
+    if (!first) return false;
+    const x = Math.floor(lonToTileX(first[0], ZOOM));
+    const y = Math.floor(latToTileY(first[1], ZOOM));
+    const tiles = await Promise.all(
+      Object.values(WARD_TILES).map((base) => this.cache.get(`${base}/${x}/${y}`)),
+    );
+    return tiles.some((tile) => tile?.paving.some((p) => p.kind === "island" && islandCovers(hull, p.rings)));
+  }
 
   /** The 3×3 z16 tiles around a point, from each ward in `wards` that has LOD2 roads. */
   async around(lat: number, lon: number, wards: string[]): Promise<PavementPolygon[]> {

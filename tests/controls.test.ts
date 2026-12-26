@@ -53,6 +53,8 @@ describe("簡単操作: the car works its own switches", () => {
     expect(c.wipers).toBe(2);
     c.autoOperate(context({ raining: true, rain10m: 4 }), 0.016);
     expect(c.wipers).toBe(3);
+    c.autoOperate(context({ snowing: true, rain10m: 4 }), 0.016);
+    expect(c.wipers).toBe(1);
     c.autoOperate(context({ raining: false }), 0.016);
     expect(c.wipers).toBe(0);
   });

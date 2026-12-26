@@ -1,17 +1,25 @@
 import { type Node, RepeatWrapping, type MeshStandardMaterial, TextureLoader } from "../gpu";
+import { QUALITY } from "../device";
 import {
   abs,
   attribute,
   clamp,
+  dFdx,
+  dFdy,
   exp,
   float,
   max,
   mix,
   materialColor,
+  materialMetalness,
+  materialRoughness,
+  normalView,
   normalWorldGeometry,
   positionGeometry,
+  positionView,
   positionWorld,
   select,
+  sign,
   smoothstep,
   step,
   texture,
@@ -50,34 +58,71 @@ export type StreetWear = {
   on?: Node<"vec3">;
 };
 
-/** `own` (a linear colour) as the city's weather leaves it where the fragment stands: see `weathered`. */
-export function weatheredColour(
-  own: Node<"vec3">,
-  { dirt, rust, splash = true, on }: StreetWear,
-): Node<"vec3"> {
+/** A hard change of projection would cut a seam down every round post and give the seam a raised lip. */
+function around(at: Node<"vec3">, n: Node<"vec3">): Node<"vec3"> {
+  const sample = texture(tile);
+  const p = at.div(TILE);
+  const square = n.mul(n);
+  const weight = square.mul(square);
+  return sample
+    .sample(p.zy)
+    .rgb.mul(weight.x)
+    .add(sample.sample(p.xz).rgb.mul(weight.y))
+    .add(sample.sample(p.xy).rgb.mul(weight.z))
+    .div(max(weight.x.add(weight.y).add(weight.z), 0.001));
+}
+
+function coating(own: Node<"vec3">, { dirt, rust, splash = true, on }: StreetWear, model: boolean) {
   const at = on ?? positionWorld.add(cityOrigin);
-  const n = abs(on ? varying(attribute<"vec3">("normal", "vec3")) : normalWorldGeometry);
+  const facing = on ? varying(attribute<"vec3">("normal", "vec3")) : normalWorldGeometry;
+  const n = abs(facing);
   const isFlat = n.y.greaterThan(0.7);
   const wall = vec2(select(n.x.greaterThan(n.z), at.z, at.x), at.y);
-  const here = texture(tile, select(isFlat, at.xz, wall).div(TILE)).rgb;
+  const here =
+    model && !QUALITY.isMobile ? around(at, n) : texture(tile, select(isFlat, at.xz, wall).div(TILE)).rgb;
   const age = on ? float(0.9) : ageOfPlace();
 
-  let dust = here.r.mul(select(isFlat, 0.5, 0.26));
+  // The underside of a box catches little dust. A separate colour-only pass is used on roads and walls.
+  let dust = here.r.mul(model ? facing.y.mul(0.23).add(0.26) : select(isFlat, 0.5, 0.26));
+  let foot = float(0);
   if (splash) {
     // The splash is ragged: it takes the dust's patches with it.
     const height = splash === true ? varying(positionGeometry).y : splash;
     const mud = exp(max(height, 0).mul(-5));
     dust = dust.add(mud.mul(here.r.mul(0.5).add(0.22)));
+    foot = mud.mul(mud);
   }
-  const runs = select(isFlat, 0, here.g.mul(0.5));
-  let colour = mix(own, vec3(...SOOT), clamp(runs.mul(age).mul(dirt), 0, 0.7));
-  colour = mix(colour, vec3(...DUST), clamp(dust.mul(age).mul(dirt), 0, 0.75));
-  if (rust === 0) return colour;
+  const runs = model ? here.g.mul(float(1).sub(n.y)).mul(0.5) : select(isFlat, 0, here.g.mul(0.5));
+  const soot = clamp(runs.mul(age).mul(dirt), 0, 0.7);
+  const film = clamp(dust.mul(age).mul(dirt), 0, 0.75);
+  const dirty = mix(mix(own, vec3(...SOOT), soot), vec3(...DUST), film);
+  const soil = max(film, soot);
+  const hasNoIron = rust === 0;
+  if (hasNoIron) return { colour: dirty, soil, eaten: float(0), foot };
   // An old place rusts further down the tile's scale: its patches are wider, not only darker.
   const share = float(rust);
   const from = max(age.mul(share).mul(-0.5).add(1.02), 0.2);
   const eaten = smoothstep(from, from.add(0.16), here.b).mul(step(0.01, share));
-  return mix(colour, vec3(...RUST).mul(here.r.mul(0.6).add(0.7)), eaten.mul(0.85));
+  const colour = mix(dirty, vec3(...RUST).mul(here.r.mul(0.6).add(0.7)), eaten.mul(0.85));
+  return { colour, soil, eaten, foot };
+}
+
+/** `own` (a linear colour) as the city's weather leaves it where the fragment stands: see `weathered`. */
+export function weatheredColour(own: Node<"vec3">, wear: StreetWear): Node<"vec3"> {
+  return coating(own, wear, false).colour;
+}
+
+/** Surface gradient in view space. A UV tangent would turn at every join of the materials atlas. */
+export function relief(normal: Node, height: Node<"float">) {
+  const dx = dFdx(positionView);
+  const dy = dFdy(positionView);
+  const x = dy.cross(normal);
+  const y = normal.cross(dx);
+  const area = dx.dot(x);
+  const slope = x.mul(dFdx(height)).add(y.mul(dFdy(height)));
+  // Limit the tilt to ~14° even on a crease or a nearly edge-on triangle.
+  const divisor = max(max(abs(area), slope.length().mul(4)), 1e-8);
+  return normal.sub(slope.mul(sign(area).div(divisor))).normalize();
 }
 
 /**
@@ -122,5 +167,13 @@ export function ageOfPlace(): Node<"float"> {
  */
 export function weathered(m: MeshStandardMaterial, wear: StreetWear): void {
   const own = m.colorNode ? vec3(m.colorNode) : materialColor.rgb;
-  m.colorNode = vec4(weatheredColour(own, wear), materialColor.a);
+  const { colour, soil, eaten, foot } = coating(own, wear, true);
+  m.colorNode = vec4(colour.mul(float(1).sub(foot.mul(0.32))), materialColor.a);
+  // The renderer multiplies these factors by the glTF roughness and metalness maps afterwards.
+  const cover = max(soil, eaten);
+  m.roughnessNode = mix(m.roughnessNode ?? materialRoughness, m.roughnessMap ? 1.45 : 0.94, cover);
+  m.metalnessNode = (m.metalnessNode ?? materialMetalness).mul(float(1).sub(cover));
+  if (QUALITY.isMobile) return;
+  // Metres of scale and dried dirt. The same filtered samples drive the colour and the glints.
+  m.normalNode = relief(m.normalNode ?? normalView, eaten.mul(0.0015).add(soil.mul(0.0007)));
 }

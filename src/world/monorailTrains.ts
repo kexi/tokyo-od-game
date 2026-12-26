@@ -1,5 +1,4 @@
 import {
-  BufferAttribute,
   DoubleSide,
   DynamicDrawUsage,
   Group,
@@ -14,7 +13,7 @@ import {
   type Object3D,
   type Scene,
 } from "../gpu";
-import { positionGeometry, varying } from "../gpu/shader";
+import { attribute, positionGeometry, varying } from "../gpu/shader";
 import { GLTFLoader } from "../gpu/gltf";
 import { log, warn } from "../log";
 import { sharedDraco } from "../render/draco";
@@ -34,6 +33,7 @@ import {
   type Train,
 } from "./monorailTrainPlan";
 import { weathered } from "./streetWear";
+import { trainFinish, trainFittings } from "./monorailDetail";
 import { MONORAIL_BOGIE, MONORAIL_CAR, MONORAIL_SERVICE } from "./railViaductAssumptions";
 
 /**
@@ -76,13 +76,11 @@ function paintedGeometry(source: Object3D): BufferGeometry {
     for (const name of Object.keys(geometry.attributes))
       if (name !== "position" && name !== "normal") geometry.deleteAttribute(name);
     geometry.applyMatrix4(o.matrixWorld);
-    const { color } = o.material as MeshStandardMaterial;
-    const n = geometry.getAttribute("position").count;
-    const colours = new Float32Array(n * 3);
-    for (let i = 0; i < n; i++) color.toArray(colours, i * 3);
-    geometry.setAttribute("color", new BufferAttribute(colours, 3));
-    pieces.push(geometry);
+    const { color, roughness, metalness } = o.material as MeshStandardMaterial;
+    pieces.push(trainFinish(geometry, color, roughness, metalness));
   });
+  const body = source.name === "Body";
+  if (body) pieces.push(...trainFittings());
   return mergeGeometries(pieces);
 }
 
@@ -130,6 +128,9 @@ export class MonorailTrains {
         new MeshStandardMaterial({ vertexColors: true, roughness: 0.08, metalness: 0, side: DoubleSide }),
       ],
     ];
+    const finish = attribute<"vec2">("finish", "vec2");
+    parts[0][1].roughnessNode = finish.x;
+    parts[0][1].metalnessNode = finish.y;
     // It moves: the dirt is its own, not the place's.
     weathered(parts[0][1], { dirt: 0.7, rust: 0, splash: false, on: varying(positionGeometry) });
     for (const [node, material] of parts) {

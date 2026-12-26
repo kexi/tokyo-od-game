@@ -15,7 +15,7 @@ import {
   type LampPlace,
   type SignalHeadDef,
 } from "../src/signals/heads";
-import { ARM_MOUNT, PED_POLE_MOUNT, SIGNAL_MOUNTS } from "../src/signals/mounts";
+import { ARM_MOUNT, namePlateFraction, PED_POLE_MOUNT, SIGNAL_MOUNTS } from "../src/signals/mounts";
 import { SIGNAL_REGISTRY_PATH, signalRegistry } from "../src/signals/registry";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -269,5 +269,26 @@ describe("the 押ボタン箱 (one prefecture's works standard; the rest assumed
     expect(b.waitLamp.wM).toBeLessThan(b.housing.wM);
     // The face clears the pole (radius 0.135 m at its foot) by the box's depth.
     expect(b.offsetM - b.housing.dM).toBeGreaterThanOrEqual(0.135);
+  });
+});
+
+describe("junction name plates", () => {
+  it("keeps the letters clear of the housing from an oblique approach", () => {
+    const width = 2.6;
+    const head = (VEHICLE_HEAD.housing.wM * ARM_MOUNT.drawScale) / 2;
+    const t = namePlateFraction(9, 2, width);
+    if (t === null) throw new Error("a wide arm has room");
+    expect(t * 9).toBeGreaterThan(width / 2);
+    const depth = VEHICLE_HEAD.housing.dM / 2 + VEHICLE_HEAD.visor!.depthM;
+    const slope = Math.sqrt(3);
+    const gap = (1 - t) * (9 - 2 * slope) - width / 2;
+    expect(gap).toBeGreaterThan(head + depth * ARM_MOUNT.drawScale * slope);
+    expect(namePlateFraction(-9, -2, width)).toBe(t);
+  });
+  it("puts the plate above the head on short arms and long arms pointing towards the driver", () => {
+    expect(namePlateFraction(3, 0, 2.6)).toBeNull();
+    expect(namePlateFraction(6, 2, 2.6)).toBeNull();
+    expect(namePlateFraction(4.5, 5, 2.6)).toBeNull();
+    expect(namePlateFraction(0, 0, 2.6)).toBeNull();
   });
 });

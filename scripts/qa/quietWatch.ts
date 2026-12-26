@@ -16,8 +16,9 @@
  */
 export const QUIET_WATCH = `(() => {
   const b = __game.buildings;
-  const q = (window.__perfQuiet ??= { last: performance.now(), events: 0, near: false, far: false });
+  const q = (window.__perfQuiet ??= { last: performance.now(), events: 0, near: false, far: false, renderers: [] });
   const on = (r) => {
+    q.renderers.push(r);
     const tick = () => { q.last = performance.now(); q.events++; };
     r.addEventListener("load-model", tick);
     r.addEventListener("dispose-model", tick);

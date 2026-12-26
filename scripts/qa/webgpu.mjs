@@ -25,6 +25,54 @@ async function waitForViewer() {
   return false;
 }
 
+/** Read the linear lens separately from the grade, exposure curve and grain. The
+ * centre bright patch should gain detail but a black-to-white edge must not ring. */
+async function checkLens() {
+  const gpu = await import("./src/gpu/index.ts");
+  const { throughLens, advanceFilm } = await import("./src/render/lens.ts");
+  const { texture } = await import("./src/gpu/shader.ts");
+  const r = new gpu.WebGPURenderer({ canvas: document.createElement("canvas"), antialias: false });
+  await r.init();
+  const n = 17,
+    centre = 8;
+  const pixels = new Uint8Array(n * n * 4).fill(128);
+  for (let i = 0; i < n * n; i++) pixels[i * 4 + 3] = 0;
+  const light = (x, y, value) => pixels.fill(value, 4 * (y * n + x), 4 * (y * n + x) + 3);
+  light(centre, centre, 144);
+  light(centre - 3, centre, 0);
+  light(centre - 2, centre, 255);
+  const mat = new gpu.NodeMaterial();
+  mat.fragmentNode = throughLens(texture(new gpu.DataTexture(pixels, n, n)));
+  mat.blending = gpu.NoBlending;
+  mat.depthTest = mat.depthWrite = false;
+  const quad = new gpu.QuadMesh(mat);
+  const target = new gpu.RenderTarget(n, n, { depthBuffer: false });
+  r.setRenderTarget(target);
+  const draw = async (on) => {
+    advanceFilm(on);
+    quad.render(r);
+    // Concurrent independent reads exercise the small-buffer pool and row padding.
+    const [all, mid] = await Promise.all([
+      r.readRenderTargetPixelsAsync(target, 0, 0, n, n),
+      r.readRenderTargetPixelsAsync(target, centre, centre, 1, 1),
+    ]);
+    const at = (x) => all[4 * (centre * n + x)];
+    return {
+      mid: mid[0],
+      alpha: mid[3],
+      centre: at(centre),
+      corner: all[0],
+      dark: at(centre - 3),
+      white: at(centre - 2),
+    };
+  };
+  const off = await draw(false),
+    on = await draw(true),
+    again = await draw(false);
+  advanceFilm(true);
+  return { off, on, again };
+}
+
 async function checkRendering() {
   const gpu = await import("./src/gpu/index.ts");
   const shader = await import("./src/gpu/shader.ts");
@@ -32,6 +80,7 @@ async function checkRendering() {
   const { sceneTarget, FrameComposer } = await import("./src/render/frame.ts");
   const { StreetMaterial } = await import("./src/world/streetLights.ts");
   const { ROAD_MATERIALS } = await import("./src/world/roadSurface.ts");
+  const { FacadeRelief } = await import("./src/world/facadeRelief.ts");
   const { facadeMaterial, farFacadeMaterial } = await import("./src/world/facade.ts");
   const { createWaterMaterial } = await import("./src/world/waterMaterial.ts");
   const { TokyoSky } = await import("./src/world/skyShader.ts");
@@ -76,6 +125,10 @@ async function checkRendering() {
   // The road's asphalt and paint carry their own base graphs (src/world/roadSurface.ts).
   mats.push(...ROAD_MATERIALS);
   for (const m of mats) scene.add(new gpu.Mesh(geometry, m));
+  // These instanced meshes carry extra streams (shop identity, printed face, enamel).
+  // Compile their real layouts with both display sampling modes.
+  const relief = new FacadeRelief(scene);
+  for (const mesh of [relief.mesh, relief.units, relief.panels]) mesh.visible = true;
   // Vertex colours that a node reads as well (the expressway entrance gates, src/world/entranceMarks.ts).
   const coloured = geometry.clone();
   coloured.setAttribute(
@@ -93,7 +146,7 @@ async function checkRendering() {
     }
   }
   await r.device.queue.onSubmittedWorkDone();
-  return { bottom, top, byteLength: bytes.length, shaders: scene.children.length };
+  return { bottom, top, byteLength: bytes.length, objects: scene.children.length };
 }
 
 /**
@@ -210,9 +263,9 @@ async function checkStreetAir() {
         sum += air.shaftWeight(lit, extra, air.shaftFade(x)) * Math.exp(-1.4e-4 * (1 + extra) * x) * 0.1;
       return sum * 1.4e-4 * phase * 5;
     };
-    for (const lit of [1, 0]) {
-      roof.visible = lit === 0;
-      pass.update(camera, { sun, hasShadows: true, openness: 1, headlamps: [] });
+    const measure = async (lit, street, moment = 0) => {
+      roof.visible = !lit;
+      pass.update(camera, { sun, hasShadows: true, openness: 1, headlamps: [], street, moment });
       composer.begin();
       composer.drawWorld(scene, camera, true);
       composer.street(true);
@@ -232,8 +285,21 @@ async function checkStreetAir() {
       const light = gpu.DataUtils.fromHalfFloat(halves[at + 1]);
       const depth = gpu.DataUtils.fromHalfFloat(halves[at + 3]);
       buffer.destroy();
+      return { light, depth };
+    };
+    for (const lit of [1, 0]) {
+      const { light, depth } = await measure(lit);
       results.push({ antialias, lit, off: Math.abs(light - wanted(lit)) / wanted(1), depth });
     }
+    // Same depth, sun, and low visibility. Only the layer between the
+    // observer and the wall changes. A roof must still cast a volume shadow.
+    const fog = 3.912 / 1300;
+    ATMOSPHERE.fogHaze.set(fog, fog, fog);
+    const ground = (await measure(1, 0)).light;
+    const high = (await measure(1, -50)).light;
+    const shadow = (await measure(0, 0)).light;
+    const drift = (await measure(1, 0, 40000)).light;
+    results.push({ antialias, ground, high, shadow, drift });
   }
   return results;
 }
@@ -364,6 +430,61 @@ async function checkLampsShine() {
   return shots;
 }
 
+/** Isolate ground bounce on a +Z wall. The middle pixel is at (0, 2, -6).
+ * The same wall and camera keep the renderer's studio light constant. */
+async function checkGroundBounce() {
+  const gpu = await import("./src/gpu/index.ts");
+  const r = new gpu.WebGPURenderer({ canvas: document.createElement("canvas"), antialias: false });
+  await r.init();
+  const scene = new gpu.Scene();
+  const wall = new gpu.Mesh(
+    new gpu.PlaneGeometry(4, 4),
+    new gpu.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 0 }),
+  );
+  wall.position.set(0, 2, -6);
+  scene.add(wall);
+  const camera = new gpu.PerspectiveCamera(45, 1, 0.1, 20);
+  camera.position.y = 2;
+  const disk = { x: 0, y: 0, z: -2, radius: 4, r: 0.9, g: 0.25, b: 0.05 };
+  const cases = [
+    ["off", null],
+    ["lit", disk],
+    ["cleared", null],
+    ["below", { ...disk, y: 4 }],
+    ["behind", { ...disk, z: -10 }],
+    ["dark", { ...disk, r: 0, g: 0, b: 0 }],
+  ];
+  const results = [];
+  for (const samples of [1, 4]) {
+    // Read linear rgba16float before tone mapping and grain. Each copy has just one row.
+    const target = new gpu.RenderTarget(17, 17, { type: gpu.HalfFloatType, samples });
+    r.setRenderTarget(target);
+    const buffer = r.device.createBuffer({
+      size: cases.length * 8,
+      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+    });
+    for (const [i, [, light]] of cases.entries()) {
+      if (light) scene.bounce.push(light);
+      r.render(scene, camera);
+      const encoder = r.device.createCommandEncoder();
+      encoder.copyTextureToBuffer(
+        { texture: r.gpuTexture(target.texture), origin: [8, 8] },
+        { buffer, offset: i * 8 },
+        [1, 1],
+      );
+      r.device.queue.submit([encoder.finish()]);
+      scene.bounce.length = 0;
+    }
+    await buffer.mapAsync(GPUMapMode.READ);
+    const halves = new Uint16Array(buffer.getMappedRange());
+    const rgb = (i) => Array.from(halves.subarray(4 * i, 4 * i + 3), gpu.DataUtils.fromHalfFloat);
+    results.push({ samples, ...Object.fromEntries(cases.map(([name], i) => [name, rgb(i)])) });
+    buffer.destroy();
+    target.dispose();
+  }
+  return results;
+}
+
 /** A red lamp stands on a floor: a smooth floor shows it in the sky's place, a rough one is left as it was. */
 async function checkStreetMirror() {
   const gpu = await import("./src/gpu/index.ts");
@@ -476,25 +597,52 @@ async function checkOcclusion() {
 }
 
 const preload = `(${observeErrors.toString()})()`;
-const browser = await launch(new URL("assets.html#models/car.glb", base).href, { preload, port: 9433 });
+const browser = await launch(new URL("assets.html#models/car.glb", base).href, {
+  preload,
+  port: Number(process.env.QA_CDP_PORT ?? 9433),
+});
+async function check(fn) {
+  const progress = process.env.QA_GPU_PROGRESS === "1";
+  if (progress) process.stderr.write(JSON.stringify({ stage: fn.name, at: new Date().toISOString() }) + "\n");
+  try {
+    return await browser.evaluate(`(${fn.toString()})()`);
+  } catch (error) {
+    throw new Error(`WebGPU ${fn.name} failed`, { cause: error });
+  }
+}
 try {
   await browser.sleep(500);
-  const hasViewer = await browser.evaluate(`(${waitForViewer.toString()})()`);
+  const hasViewer = await check(waitForViewer);
   assert.ok(hasViewer, "car preview did not load");
-  const result = await browser.evaluate(`(${checkRendering.toString()})()`);
+  const result = await check(checkRendering);
   assert.ok(result, "browser context closed during WebGPU checks");
   assert.equal(result.byteLength, 37 * 19 * 4);
   assert.ok(result.top[0] > result.top[1] && result.bottom[1] > result.bottom[0], JSON.stringify(result));
-  const sky = await browser.evaluate(`(${checkSky.toString()})()`);
+  const lens = await check(checkLens);
+  assert.deepEqual(lens.off, { mid: 144, alpha: 255, centre: 144, corner: 128, dark: 0, white: 255 });
+  assert.deepEqual(lens.again, lens.off);
+  assert.ok(
+    lens.on.centre > 144 && lens.on.centre <= 158 && lens.on.mid === lens.on.centre,
+    JSON.stringify(lens),
+  );
+  assert.ok(lens.on.dark <= 1 && lens.on.white >= 254 && lens.on.corner < 128, JSON.stringify(lens));
+  const sky = await check(checkSky);
   for (const { elevation, most } of sky)
     assert.ok(most < 0.03, `the sky at ${elevation}°: GPU and CPU differ by ${most}`);
-  const air = await browser.evaluate(`(${checkStreetAir.toString()})()`);
-  for (const { antialias, lit, off, depth } of air) {
+  const air = await check(checkStreetAir);
+  for (const sample of air) {
+    const isMist = "ground" in sample;
+    if (isMist) {
+      const { ground, high, shadow, drift } = sample;
+      assert.ok(ground > high && shadow < high && drift > high && drift !== ground, JSON.stringify(sample));
+      continue;
+    }
+    const { antialias, lit, off, depth } = sample;
     const where = `${lit ? "open" : "shaded"} air, ${antialias ? 4 : 1} samples`;
     assert.ok(off < 0.03, `${where}: GPU and CPU differ by ${off}`);
     assert.ok(Math.abs(depth - 60) < 0.2, `${where}: the wall 60 m off reads ${depth}`);
   }
-  const shade = await browser.evaluate(`(${checkContactShade.toString()})()`);
+  const shade = await check(checkContactShade);
   for (const { antialias, ...open } of shade) {
     const { foot, near, far, edge, paint, behindPole } = open;
     const where = `contact shade, ${antialias ? 4 : 1} samples: ${JSON.stringify(open)}`;
@@ -503,12 +651,12 @@ try {
     // Paint is no board lying on the road, and a pole lays no wide band on the wall behind it.
     assert.ok(paint > 0.95 && behindPole > 0.95, where);
   }
-  const [plain, shaded] = await browser.evaluate(`(${checkLampsShine.toString()})()`);
+  const [plain, shaded] = await check(checkLampsShine);
   const lamps = JSON.stringify({ plain, shaded });
   // The grain moves a pixel by a few steps.
   assert.ok(Math.abs(plain.lamp[0] - shaded.lamp[0]) < 8, `lamp: ${lamps}`);
   assert.ok(shaded.wall[0] < plain.wall[0] - 15, `wall by the lamp: ${lamps}`);
-  const mirror = await browser.evaluate(`(${checkStreetMirror.toString()})()`);
+  const mirror = await check(checkStreetMirror);
   const seen = JSON.stringify(mirror);
   const redder = ({ before: [r, g] }) => r - g;
   const apart = (a, b) => Math.max(...a.map((v, i) => Math.abs(v - b[i])));
@@ -521,7 +669,15 @@ try {
     `a floor that mirrors no street: ${seen}`,
   );
   assert.ok(apart(mirror.smooth.aside, mirror.smoothOff.aside) < 8, `the sky beside the lamp: ${seen}`);
-  const occlusion = await browser.evaluate(`(${checkOcclusion.toString()})()`);
+  const groundBounce = await check(checkGroundBounce);
+  for (const shot of groundBounce) {
+    const where = `ground bounce, ${shot.samples} samples: ${JSON.stringify(shot)}`;
+    const [red, green, blue] = shot.lit.map((v, i) => v - shot.off[i]);
+    assert.ok(red > 0.005 && red > 2 * green && green > 2 * blue && blue >= 0, where);
+    for (const name of ["cleared", "below", "behind", "dark"])
+      assert.ok(apart(shot[name], shot.off) < 0.001, `${name}: ${where}`);
+  }
+  const occlusion = await check(checkOcclusion);
   for (const seen of occlusion) assert.deepEqual(seen, [true, false, true, true], "hidden meshes");
   await browser.evaluate(
     `Array.from(document.querySelectorAll("button")).find(b=>b.textContent==="ワイヤーフレーム").click()`,
@@ -529,7 +685,17 @@ try {
   await browser.sleep(300);
   assert.deepEqual(await browser.evaluate("window.faults"), []);
   process.stdout.write(
-    JSON.stringify({ ...result, sky, air, shade, lamps: { plain, shaded }, mirror, occlusion }) + "\n",
+    JSON.stringify({
+      ...result,
+      lens,
+      sky,
+      air,
+      shade,
+      lamps: { plain, shaded },
+      mirror,
+      groundBounce,
+      occlusion,
+    }) + "\n",
   );
 } finally {
   await browser.close();

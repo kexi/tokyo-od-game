@@ -241,7 +241,7 @@ export const GLOW_CLOUD: Rgb = { r: 0.095, g: 0.076, b: 0.062 };
  * At noon on a clear day: sun 4.8, hemisphere 0.75 of 0xbfd9ff over 0x4a4036, environment map
  * 0.81, exposure 1.15 (the old 2.8 / 1.5 / – / 1 rebalanced by DAYLIGHT_BALANCE).
  */
-export function lightBalance(elevation: number, overcast: number): LightBalance {
+export function lightBalance(elevation: number, overcast: number, snowCover = 0): LightBalance {
   const night = nightFactorAt(elevation);
   const cloud = clamp01(overcast);
   // 1 while the sun is low (golden hour), 0 from about 25° up.
@@ -257,7 +257,11 @@ export function lightBalance(elevation: number, overcast: number): LightBalance 
   const hemiSky = mixRgb(clearSky, mixRgb(SKY_RAIN, SKY_NIGHT, night), cloud);
   // The ground bounces the sun: warm while it is low.
   const groundDay = mixRgb(GROUND_DAY, hex(0x5a4232), low * (1 - night));
-  const hemiGround = mixRgb(mixRgb(groundDay, GROUND_RAIN, cloud), GROUND_NIGHT, night);
+  const groundBase = mixRgb(mixRgb(groundDay, GROUND_RAIN, cloud), GROUND_NIGHT, night);
+  // At night the local lamps supply the return. Daylight on snow also reaches
+  // the underside of overhangs in overcast weather, when no sun disc is visible.
+  const snow = clamp01(snowCover) * (1 - night);
+  const hemiGround = mixRgb(groundBase, scale(hemiSky, 0.48), snow);
   // Daylight down to the night floor (0.45: street level at night is lit by the city, not the sky).
   // Overcast diffuses the sun's share into the sky: brighter, flatter ambient by day.
   const dayAmbient = 1.5 * sky * mix(1, 1.12, cloud) * mix(DAYLIGHT_BALANCE.sky, 1, cloud);
@@ -282,7 +286,8 @@ export function lightBalance(elevation: number, overcast: number): LightBalance 
   const sinSun = Math.sin((Math.max(0, elevation) * Math.PI) / 180);
   const highEnv = Math.max(0.8, 1.05 * (1 + 2.1 * (sinSun - 0.51)));
   const envIntensity = mix(mix(mix(highEnv, 0.7, low) * DAYLIGHT_BALANCE.sky, 0.9, cloud), 1, night);
-  const sunlit = ((GROUND_BOUNCE * sinSun * sun) / Math.PI / envIntensity) * (1 - cloud);
+  const reflectance = mix(GROUND_BOUNCE, 0.48, snow);
+  const sunlit = ((reflectance * sinSun * sun) / Math.PI / envIntensity) * (1 - cloud);
   const groundTint = mixRgb(
     mixRgb({ r: 1, g: 0.93, b: 0.85 }, { r: 1, g: 0.8, b: 0.62 }, low),
     { r: 1, g: 0.85, b: 0.7 },

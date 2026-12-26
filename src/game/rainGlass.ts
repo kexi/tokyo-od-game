@@ -397,6 +397,20 @@ export class RainSim {
     return this.count === 0 && !this.isWet;
   }
 
+  /** A snowy preset starts with dry glass, even after switching straight from rain. */
+  clearWater(): void {
+    const dry = this.isDry() && !this.bladeLoad.some((load) => load > 0);
+    if (dry) return;
+    this.count = 0;
+    this.water.fill(0);
+    this.film.fill(0);
+    this.fieldBytes.fill(0);
+    this.bladeLoad.fill(0);
+    this.spawnDebt = this.coarsenDebt = 0;
+    this.isWet = false;
+    this.fieldVersion++;
+  }
+
   /** Volume of the simulated drops (m³). */
   dropVolume(): number {
     let v = 0;

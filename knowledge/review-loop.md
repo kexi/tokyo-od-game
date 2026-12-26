@@ -6,8 +6,9 @@ tags: [testing, rendering, assets]
 status: draft
 stale_after: 2027-05-01T00:00:00Z
 generated: { by: claude-opus-5-5, at: 2026-11-10T14:10:00Z }
-updated: { by: claude-opus-5-5, at: 2026-12-04T16:01:00Z }
+updated: { by: codex, at: 2026-12-26T05:05:34Z }
 verified:
+  - { by: process:headless-chrome-cdp, at: 2026-12-26T05:05:34Z }
   - { by: claude-opus-5-5, at: 2026-11-10T14:00:00Z }
   - { by: claude-opus-5-5, at: 2026-11-10T14:35:00Z }
 sources:
@@ -97,9 +98,13 @@ sources:
 
 以前の撮影スクリプトは支柱の `travel`（標識が向ける交通の進行方向）から目を置いていた。一方通行 326-A は板が道に平行（車道の側を向く）で、横断歩道 407 は背中合わせに 2 枚あるので、`travel` の逆に立っても板の正面にならない。フックは**描いた板そのもの**から向きを読む: インスタンスの行列の局所 +Z が板の正面。支柱ごとに、その面の図柄のインスタンスのうち足元から 1.5 m 以内で、`travel` の逆に最も近い向きのものを選ぶ。信号は灯の中心（その接近路の灯のインスタンスの平均）と、接近路の逆向き。[^q1-tests]
 
-## private なフィールドの読み方（暫定）
+## 標識と信号の読み取り
 
-標識の柱は G4（2026-11-11）から公開の読み取り口 `TrafficSigns.debugPlates()`（`PostDebug` の `pos`・`travel`・`plates`・`auxOf`・`hidden`・`plateHeights`、板の `id`・`file`・`scale`、補助標識の `sign`・`lines`）で読む。それまでは private の `posts` を読んでいた（G2（#45）で `notes` の文字列から `auxOf` に変わったのを改名の検査が捕まえた）。TrafficControl の `lamps`・`lampOwners`・`arrowLamps`・`arrowOwners` は private のまま。並行して作り替えている（T3）ため、公開の口は足していない。`src/debug/privateViews.ts` が形を一つずつ確かめて読み、合わなければ `renamed`、空なら `not-built` を返す。TypeError が「対象が見つからない」に紛れることはない。読むフィールドの名前は `READ_FIELDS` に集め、`tests/viewHooks.test.ts` が signs.ts・trafficControl.ts・signs/game.ts の宣言にまだあることを確かめる。
+標識の柱は G4（2026-11-11）から公開の読み取り口 `TrafficSigns.debugPlates()`（`PostDebug` の `pos`・`travel`・`plates`・`auxOf`・`hidden`・`plateHeights`、板の `id`・`file`・`scale`、補助標識の `sign`・`lines`）で読む。それまでは private の `posts` を読んでいた（G2（#45）で `notes` の文字列から `auxOf` に変わったのを改名の検査が捕まえた）。
+
+信号は `TrafficControl.debugHeads()` が描画中のレンズ位置から灯器ごとの中心、進入路 ID、矢印の有無、主灯の数を返す。レンズの private フィールドを直接読んでいた頃、道路の読み替えで灯器をまとめて保持する変更に追従できず、撮影対象が取れなくなった。更新中は新しい道路に同じ進入路 ID が再使用されるため、旧灯器の描画は続けても新旧が入れ替わるまで撮影には空配列を返す。2026-12-26 に `tests/viewHooks.test.ts` と `tests/signalPlacement.test.ts` で確認し、丸の内の `signals` 表の `arrow-driver-30` を昼夜とも右折矢印の現示で撮り直した。
+
+`src/debug/privateViews.ts` が形を一つずつ確かめて読み、合わなければ `renamed`、空なら `not-built` を返す。TypeError が「対象が見つからない」に紛れることはない。読むフィールドの名前は `READ_FIELDS` に集め、`tests/viewHooks.test.ts` が signs.ts・trafficControl.ts・signs/game.ts の宣言にまだあることを確かめる。
 
 # 各コマの JSON
 
@@ -190,7 +195,7 @@ Why open の Warning も見る: 新規だけを数えると、直していない
 
 # 残課題
 
-- T3 のマージ後、信号の private なリストの読み取りを、公開の読み取り口 `TrafficControl.debugHeads()` に置き換える（標識は G4 で `TrafficSigns.debugPlates()` に置き換えた）。`signals.hold` の `update` の差し替えも、TrafficControl に時計を止める開発用の口を設けて置き換える。
+- `signals.hold` の `update` の差し替えは、TrafficControl に時計を止める開発用の口を設けて置き換える。
 - 遮蔽の判定（手前の建物に隠れていないか）が無い。
 - レインボーブリッジの「歩行者目線」は水面の高さに立っている（岸に置き直す）。
 - 夜・雨の look と現示表の全ステップを使う視点表、数値の探り（文字の画素数・輝度）の自動計測は、P4・G3・T4 で足す。 2026-11-11: P4 で輝度の自動計測（視点の `probes` と表の `metrics.from`、`scripts/qa/pixelProbes.ts`、`round-NN/metrics.jsonl`）と昼・夕・夜・雨の夜の look を expressway・roads に足した（[路面と高架のテクスチャ](road-textures.md)）。床版の後方追従の自車を床版の高さに置くようにした（`Placement.car.surfaceY`）。

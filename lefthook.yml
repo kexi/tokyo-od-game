@@ -11,7 +11,7 @@ pre-commit:
     # public/data などの除外設定を .oxfmtrc.json と二重管理しない。
     - name: oxfmt
       glob: "*.{ts,tsx,js,mjs,json,css,html,md,yml,yaml,clang-format,clang-tidy}"
-      run: pnpm exec oxfmt --check --no-error-on-unmatched-pattern {staged_files}
+      run: just check-staged-format {staged_files}
     - name: ruff-format
       glob: "*.py"
       run: ruff format --check {staged_files}
@@ -25,10 +25,10 @@ pre-push:
   jobs:
     - name: typecheck
       glob: "*.{ts,tsx}"
-      run: pnpm exec tsc --noEmit
+      run: just check-types
     - name: oxlint
       glob: "*.{ts,tsx,js,mjs}"
-      run: pnpm exec oxlint {push_files}
+      run: just lint-code {push_files}
     - name: justfile
       glob: "justfile"
       run: bash bin/lint-justfile.sh

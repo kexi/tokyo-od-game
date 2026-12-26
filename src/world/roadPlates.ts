@@ -1,4 +1,4 @@
-import type { Mesh } from "../gpu";
+import type { Matrix4, Mesh } from "../gpu";
 import { retireObject } from "../render/retire";
 
 /** Text plates retain their meshes and materials while their content remains in the road window. */
@@ -6,6 +6,10 @@ export class RoadPlates {
   private entries: Array<{ key: string; mesh: Mesh; used: boolean }> = [];
 
   constructor(private readonly dispose: (mesh: Mesh) => void) {}
+
+  reanchor(matrix: Matrix4): void {
+    for (const { mesh } of this.entries) mesh.applyMatrix4(matrix);
+  }
 
   /** `isHiding` false: the plates stay up until taken again, or until end() retires them. */
   begin(isHiding = true): void {

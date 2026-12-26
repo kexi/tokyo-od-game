@@ -519,15 +519,20 @@ function hash01(n: number): number {
  * the girders are built again when a station roof arrives; a tone keyed on x, z would change each time.
  * The seed is the track's sample count, so neighbouring girders of one line do not share the pattern.
  */
-function spanTones(t: TrackPlan, finish: ViaductFinish): Float64Array {
+function spanTones(t: TrackPlan, finish: ViaductFinish) {
   const tones = new Float64Array(t.n);
+  const joints = new Set<number>();
   let along = 0;
+  let previous = 0;
   for (let i = 0; i < t.n; i++) {
     if (i > 0) along += Math.hypot(t.x[i] - t.x[i - 1], t.z[i] - t.z[i - 1]);
     const span = Math.floor(along / finish.spanLength);
+    const interiorJoint = span !== previous && i + 1 < t.n;
+    if (interiorJoint) joints.add(i);
+    previous = span;
     tones[i] = 1 + finish.variation * (hash01(span * 7919 + t.n) * 2 - 1);
   }
-  return tones;
+  return { tones, joints };
 }
 
 /**
@@ -633,7 +638,7 @@ const NO_FINISH: ViaductFinish = {
  */
 function addBoxGirder(b: Builder, t: TrackPlan, finish: ViaductFinish): void {
   const slot = MONORAIL_GIRDER.value.slot / 2;
-  const tones = spanTones(t, finish);
+  const { tones, joints } = spanTones(t, finish);
   /** Points across the girder at sample i: the edges, and the slot's sides. */
   const across = (i: number) => {
     const e = edges(t, i);
@@ -707,6 +712,7 @@ function addBoxGirder(b: Builder, t: TrackPlan, finish: ViaductFinish): void {
       [c.slx, inside1, c.slz],
       GIRDER_INSIDE,
     );
+    for (const side of [-1, 1]) addWebDetail(b, t, i, side, finish, tones, joints.has(i));
   }
   for (const [isCap, i] of [
     [t.capStart, 0],
@@ -726,6 +732,154 @@ function addBoxGirder(b: Builder, t: TrackPlan, finish: ViaductFinish): void {
       up,
       up,
     );
+  }
+}
+
+/** Folded flanges and transverse stiffeners on the outside of the steel box only.
+ * The existing samples (about 5 m apart) keep the flanges joined around bends.
+ * At each change of span a pair of bolted splice plates replaces a stiffener.
+ * These are visual assumptions. The soffit, slot, track level and pier colliders stay put. */
+function addWebDetail(
+  b: Builder,
+  t: TrackPlan,
+  i: number,
+  side: number,
+  finish: ViaductFinish,
+  tones: Float64Array,
+  joint: boolean,
+) {
+  const edge = (k: number, height: number, out: number, along = 0) => {
+    const w = side * ((side === 1 ? t.left[k] : t.right[k]) + out);
+    return [
+      t.x[k] - t.uz[k] * w + t.ux[k] * along,
+      t.soffit[k] + height * (t.top[k] - t.soffit[k]),
+      t.z[k] + t.ux[k] * w + t.uz[k] * along,
+    ];
+  };
+  const start = side === 1 ? i : i + 1;
+  const end = side === 1 ? i + 1 : i;
+  for (const h of [0.025, 0.925]) {
+    const tint = 1 - finish.grime * (1 - h);
+    const a = shade(finish.side, tint * tones[start]);
+    const c = shade(finish.side, tint * tones[end]);
+    const lip = (k: number) => [
+      edge(k, h, 0),
+      edge(k, h + 0.007, 0.055),
+      edge(k, h + 0.042, 0.055),
+      edge(k, h + 0.05, 0),
+    ];
+    const p = lip(start),
+      q = lip(end);
+    const shadow = shade(finish.soffit, 0.8);
+    b.quad(p[0], q[0], q[1], p[1], shadow);
+    b.quad4(p[1], q[1], q[2], p[2], a, c, c, a);
+    b.quad(p[2], q[2], q[3], p[3], finish.top);
+    const capped = (k: number) => (k === 0 && t.capStart) || (k === t.n - 1 && t.capEnd);
+    const closeStart = capped(start),
+      closeEnd = capped(end);
+    if (closeStart) b.quad(p[0], p[1], p[2], p[3], a);
+    if (closeEnd) b.quad(q[3], q[2], q[1], q[0], c);
+  }
+  // The inspection path is on the girder itself. Strips folded at right angles keep
+  // the rails visible from below and down the line, following the grade on both tracks.
+  const rim = (k: number, rise: number, inset: number) => {
+    const [x, , z] = edge(k, 1, -inset);
+    return [x, t.top[k] + rise, z];
+  };
+  const guard = shade(finish.side, 0.94);
+  for (const rise of [0.51, 1.01]) {
+    b.quad(
+      rim(start, rise, 0.048),
+      rim(end, rise, 0.048),
+      rim(end, rise + 0.046, 0.048),
+      rim(start, rise + 0.046, 0.048),
+      guard,
+    );
+    b.quad(
+      rim(start, rise, 0.048),
+      rim(start, rise, 0.092),
+      rim(end, rise, 0.092),
+      rim(end, rise, 0.048),
+      finish.soffit,
+    );
+  }
+  const posts = Math.max(1, Math.ceil(Math.hypot(t.x[i + 1] - t.x[i], t.z[i + 1] - t.z[i]) / 2.6));
+  const last = i + 2 === t.n;
+  for (let p = 0; p < posts + Number(last); p++) {
+    const along = p / posts;
+    const foot = (inset: number, shift: number, h: number) => {
+      const a = rim(i, h, inset);
+      const c = rim(i + 1, h, inset);
+      return [
+        a[0] + (c[0] - a[0]) * along + shift * t.ux[i],
+        a[1] + (c[1] - a[1]) * along,
+        a[2] + (c[2] - a[2]) * along + shift * t.uz[i],
+      ];
+    };
+    b.quad(
+      foot(0.067, -0.03, 0),
+      foot(0.067, 0.03, 0),
+      foot(0.067, 0.03, 1.055),
+      foot(0.067, -0.03, 1.055),
+      guard,
+    );
+    b.quad(foot(0.052, 0, 0), foot(0.11, 0, 0), foot(0.11, 0, 1.055), foot(0.052, 0, 1.055), guard);
+  }
+  const first = i === 0;
+  if (first) return;
+  const paint = {
+    side: shade(finish.side, tones[i] * (joint ? 0.78 : 0.93)),
+  };
+  const plate = (along: number, half: number, depth: number) => {
+    // Flanges close both ends, and the back is buried in the web.
+    const strip = (h: number) => [
+      edge(i, h, -0.018, along - half),
+      edge(i, h, depth, along - half),
+      edge(i, h, depth, along + half),
+      edge(i, h, -0.018, along + half),
+    ];
+    const base = strip(0.075),
+      head = strip(0.925);
+    for (let j = 0; j < 3; j++) b.quad(base[j], base[j + 1], head[j + 1], head[j], paint.side);
+  };
+  if (!joint) {
+    plate(0, 0.035, 0.094);
+    return;
+  }
+  b.quad(
+    edge(i, 0.08, 0.012, -0.04),
+    edge(i, 0.08, 0.012, 0.04),
+    edge(i, 0.92, 0.012, 0.04),
+    edge(i, 0.92, 0.012, -0.04),
+    GIRDER_INSIDE,
+  );
+  for (const offset of [-0.12, 0.12]) {
+    plate(offset, 0.099, 0.052);
+    for (const h of [0.15, 0.38, 0.62, 0.85]) {
+      // A rivet has one continuous rounded normal field, not six flat faces.
+      // Share the two rings across the cap and its four bevels.
+      const k = b.pos.length / 3;
+      for (const front of [false, true]) {
+        const r = front ? 0.016 : 0.024;
+        const d = front ? 0.067 : 0.05;
+        const color = front ? finish.side : finish.soffit;
+        for (const [a, v] of [
+          [-1, -1],
+          [1, -1],
+          [1, 1],
+          [-1, 1],
+        ]) {
+          b.pos.push(...edge(i, h + (v * r) / (t.top[i] - t.soffit[i]), d, offset + a * r));
+          b.col.push(...color);
+        }
+      }
+      for (let j = 0; j < 4; j++) {
+        const p = k + j,
+          q = k + ((j + 1) % 4);
+        b.idx.push(p, q, q + 4, p, q + 4, p + 4);
+      }
+      b.idx.push(k + 4, k + 5, k + 6, k + 4, k + 6, k + 7);
+    }
   }
 }
 

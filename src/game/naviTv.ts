@@ -830,6 +830,22 @@ function drawSky(
       ctx.lineTo(Math.cos(a) * 52, Math.sin(a) * 52);
       ctx.stroke();
     }
+  } else if (sky === "降雪" || sky === "積雪") {
+    cloud(0, -12, "#dae4ef");
+    ctx.fillStyle = "#fff";
+    const falling = sky === "降雪";
+    if (falling) {
+      for (const dx of [-24, 0, 24]) {
+        ctx.beginPath();
+        ctx.arc(dx, dx === 0 ? 42 : 28, 5, 0, 2 * Math.PI);
+        ctx.fill();
+      }
+    } else {
+      ctx.beginPath();
+      ctx.ellipse(-12, 38, 32, 10, 0, 0, Math.PI * 2);
+      ctx.ellipse(20, 40, 25, 8, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
   } else if (sky === "くもり") {
     cloud(0, 0, "#e6ebf2");
   } else {

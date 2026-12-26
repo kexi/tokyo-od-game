@@ -30,6 +30,9 @@ const POWER_FROM = rules.powerFrom;
 const AIR = rules.airDensity; // kg/m³
 const REVERSE_ACCEL = rules.reverseAccel; // m/s², reverse gear at full pedal
 const HANDBRAKE = 1.5; // rear wheel force relative to the service brake
+// Gameplay tuning: with snow the same traction budget must constrain launch, cornering
+// and braking. Avoid counting wet grip a second time if the weather changes mid-frame.
+const SNOW_GRIP_LOSS = 0.48;
 const TOP_SPEED = rules.topSpeedKmh / 3.6; // m/s — Tokyo streets, not a racetrack
 const FADE = rules.powerFade; // the engine fades out over the last 15 % below top speed
 
@@ -71,9 +74,12 @@ export class DriveControls {
     v: number,
     still: boolean,
     wetness: number,
+    snowCover = 0,
   ): void {
     const { throttle, brake, handbrake, brakeOnly } = input;
-    this.grip = 1 - rules.wetGripLoss * Math.min(1, Math.max(0, wetness));
+    const wetLoss = rules.wetGripLoss * Math.min(1, Math.max(0, wetness));
+    const snowLoss = SNOW_GRIP_LOSS * Math.min(1, Math.max(0, snowCover));
+    this.grip = 1 - Math.max(wetLoss, snowLoss);
     const canReverse = throttle === 0 && !handbrake && !brakeOnly;
     const heldAtRest = canReverse && still && brake > 0.1;
     this.held = heldAtRest ? Math.min(rules.reverseDelay, this.held + dt) : 0;

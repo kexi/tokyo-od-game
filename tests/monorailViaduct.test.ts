@@ -244,6 +244,40 @@ describe("reading the 特殊鉄道 (railTileOf)", () => {
 });
 
 describe("the monorail's paint (MONORAIL_STYLE.finish)", () => {
+  it("keeps stiffeners and bolted joints on both outer walls, clear of the hanger slot and the car", () => {
+    const plan = planViaducts([mono(0, 100, 0)], [], flat(0));
+    // Inspect the drawn girder alone. A pier extends both below and above it.
+    const { position, normal } = buildGeometry({ ...plan, piers: [] })!.attributes;
+    const half = MONORAIL_GIRDER.value.width / 2;
+    const track = plan.tracks[0];
+    const sides = new Set<number>();
+    const joints = new Set<number>();
+    const guards = new Set<number>();
+    for (let i = 0; i < position.count; i++) {
+      const x = position.getX(i),
+        y = position.getY(i),
+        z = position.getZ(i);
+      if (y > track.top[0] + 1) {
+        expect(Math.abs(z)).toBeLessThan(half);
+        expect(Math.abs(z)).toBeGreaterThan(half - 0.12);
+        guards.add(Math.sign(z));
+      }
+      const beyondFace = Math.abs(z) > half + 0.001;
+      if (!beyondFace) continue;
+      const within = y < track.top[0] && y > track.soffit[0] && Math.abs(z) < half + 0.1;
+      const unit = Math.hypot(normal.getX(i), normal.getY(i), normal.getZ(i)) > 0.99;
+      if (!within || !unit) throw new Error("Fitting outside girder wall or degenerate");
+      const stiffener = Math.abs(z) > half + 0.09;
+      if (stiffener) sides.add(Math.sign(z));
+      const fastener = Math.abs(Math.abs(z) - half - 0.067) < 0.0001;
+      if (fastener) joints.add(Math.round(x));
+    }
+    expect([...guards].toSorted()).toEqual([-1, 1]);
+    expect([...sides].toSorted()).toEqual([-1, 1]);
+    expect([...joints]).toEqual([30, 60, 90]);
+    expect(position.count).toBeLessThan(4000);
+  });
+
   /** The vertex colours of the drawn plan, as luminance-ish means (r + g + b) / 3. */
   const tones = (lines: LocalLine[]) => {
     const geometry = buildGeometry(planViaducts(lines, [], flat(0)))!;

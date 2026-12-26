@@ -120,7 +120,7 @@ export type FarLightsDeps = {
   isOff: boolean;
 };
 
-type EnvLike = { nightFactor: number; isRaining(): boolean; shownNow(): Date };
+type EnvLike = { nightFactor: number; isRaining(): boolean; isSnowing?(): boolean; shownNow(): Date };
 
 /** Interleaved slot buffer: attribute name → offset and size (SLOT_FLOATS in all). */
 const LAYOUT = { slotP0: [0, 3], slotP1: [3, 3], slotP2: [6, 3], slotInfo: [SLOT_INFO.seed, 4] } as const;
@@ -207,7 +207,7 @@ export class FarLights {
   update(dt: number, player: { x: number; z: number }, lat: number, lon: number, env: EnvLike): void {
     const setting = GRAPHICS.settings.farLights;
     const isOff = this.deps.isOff || setting === "off";
-    const dark = darkness(env.nightFactor, env.isRaining());
+    const dark = darkness(env.nightFactor, env.isRaining() || !!env.isSnowing?.());
     const lit = isOff
       ? 0
       : Math.min(

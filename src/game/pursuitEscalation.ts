@@ -29,10 +29,12 @@ export const STILL_MOVING_GRACES = 2;
 export const PULL_AWAY_M = 120;
 /** Fleeing this long (s since the pursuit began) brings 緊急配備, then the helicopter and a 検問. */
 export const STAGE_AT: Record<2 | 3, number> = { 2: 30, 3: 60 };
+/** Call backup while a fleeing car is still tracked, before one fast straight loses it at LOST_M. */
+const BREAKAWAY = { gap: 240, fledFor: 3 } as const;
 /** The patrol's call-over distance and how long the car must stand there (policePatrol.ts's). */
 export const STOP_GAP_M = 22;
 export const STOP_HOLD_S = 2.5;
-const STOPPED_KMH = 3.6;
+export const STOPPED_KMH = 3.6;
 /** A unit this far behind has lost sight of the car (the plate was read: policePatrol.ts LOST). */
 export const LOST_M = 450;
 /**
@@ -53,6 +55,8 @@ export type PursuitInput = {
   throttle: number;
   /** Metres to the nearest unit in the pursuit (Infinity: none). */
   nearestUnit: number;
+  /** A nearby unit with an unobstructed approach at this level; false across a wall or deck. */
+  canStop?: boolean;
   /** Units of the pursuit within BOXED_RANGE_M of the car. */
   unitsClose: number;
   /** The helicopter has the car in sight now. */
@@ -98,7 +102,12 @@ export class PursuitEscalation {
       this.fleeing = true;
       events.push({ type: "fleeing" });
     }
-    const due = stageAt(this.fledFor > 0 || this.fleeing ? this.elapsed : 0);
+    const pullingClear =
+      this.fledFor >= BREAKAWAY.fledFor &&
+      Math.abs(i.speedKmh) > FLEE_KMH &&
+      i.nearestUnit > BREAKAWAY.gap &&
+      i.nearestUnit < LOST_M;
+    const due = Math.max(pullingClear ? 2 : 1, stageAt(this.elapsed));
     while (this.fleeing && this.stage < due) {
       this.stage = (this.stage + 1) as PursuitStage;
       events.push({ type: "stage", stage: this.stage });
@@ -117,7 +126,7 @@ export class PursuitEscalation {
       this.stopHeld = Math.max(0, this.stopHeld - i.dt);
       return null;
     }
-    const isNear = i.nearestUnit < STOP_GAP_M || i.atCheckpoint;
+    const isNear = (i.nearestUnit < STOP_GAP_M && i.canStop !== false) || i.atCheckpoint;
     const isStanding = Math.abs(i.speedKmh) < STOPPED_KMH && isNear;
     this.stoppedFor = isStanding ? this.stoppedFor + i.dt : 0;
     if (!isStanding) this.pushedWhileStopped = false;

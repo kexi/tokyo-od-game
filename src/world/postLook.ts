@@ -12,6 +12,7 @@ import { attribute, positionGeometry, varying, vec3 } from "../gpu/shader";
 import colourUrl from "../../assets/posts/textures/post_parts.jpg?url";
 import roughUrl from "../../assets/posts/textures/post_parts_rough.jpg?url";
 import { texturedParts } from "./modelParts";
+import { postDetail } from "./postDetail";
 import { weathered } from "./streetWear";
 
 /**
@@ -107,7 +108,8 @@ export function postParts(root: Object3D, { stands = false, swings = false } = {
     const rusts = new Float32Array(count).fill(RUSTS[material.name] ?? 0);
     geometry.setAttribute(RUST, new BufferAttribute(rusts, 1));
   }
-  const geometry = worn.length > 1 ? mergeGeometries(worn.map((p) => p.geometry))! : worn[0].geometry;
+  const pieces = [...worn.map((p) => p.geometry), ...postDetail(root.name, wornStuff)];
+  const geometry = pieces.length > 1 ? mergeGeometries(pieces) : pieces[0];
   return [
     { geometry, material: sharedMaterial(swings ? "swinging" : stands ? "standing" : "hung") },
     ...parts.filter(({ material }) => !isWorn(material.name)),

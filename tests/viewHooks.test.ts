@@ -7,7 +7,7 @@ import {
   nearestInstance,
   notesOf,
   READ_FIELDS,
-  readLamps,
+  readHeads,
   readPosts,
   screenShare,
 } from "../src/debug/privateViews";
@@ -29,10 +29,11 @@ describe("the fields the review hooks read", () => {
     for (const f of READ_FIELDS.signs.aux) expect(aux).toMatch(new RegExp(`\\b${f}: `));
   });
 
-  it("are still declared in world/trafficControl.ts (the lamp meshes and their owners' approach)", () => {
+  it("are exposed by TrafficControl.debugHeads() as a snapshot", () => {
     const control = source("src/world/trafficControl.ts");
-    for (const f of READ_FIELDS.control.lists) expect(control).toMatch(new RegExp(`private ${f}: `));
-    expect(control).toMatch(/lampOwners: \{ approach: Approach;/);
+    expect(control).toMatch(new RegExp(`\\n  ${READ_FIELDS.control.method}\\(\\): SignalHeadDebug\\[\\]`));
+    const head = /export type SignalHeadDebug = \{([\s\S]*?)\n\};/.exec(control)?.[1] ?? "";
+    for (const f of READ_FIELDS.control.item) expect(head).toMatch(new RegExp(`\\n  ${f}: `));
   });
 });
 
@@ -78,21 +79,20 @@ describe("reading the sign posts", () => {
 });
 
 describe("reading the signal lamps", () => {
-  const lamps = new InstancedMesh(new BoxGeometry(), new MeshBasicMaterial(), 1);
-  const control = { lamps, lampOwners: [{ approach: { id: 3 } }], arrowLamps: null, arrowOwners: [] };
+  const head = { id: 3, point: new Vector3(), hasArrow: false, mainLamps: 3 };
 
-  it("reads lamps of the expected shape", () => {
-    expect(readLamps(control)).toMatchObject({ ok: true });
+  it("reads the current heads and distinguishes a rebuild from a renamed method", () => {
+    expect(readHeads({ debugHeads: () => [head] })).toMatchObject({ ok: true, value: [head] });
+    expect(readHeads({ debugHeads: () => [] })).toMatchObject({ ok: false, reason: "not-built" });
+    expect(readHeads({})).toMatchObject({ ok: false, reason: "renamed" });
   });
 
-  it("says not-built before the lamps are made", () => {
-    expect(readLamps({ ...control, lamps: null })).toMatchObject({ ok: false, reason: "not-built" });
-  });
-
-  it("says renamed when a list is gone or an owner lost its approach id", () => {
-    const { lampOwners: _gone, ...rest } = control;
-    expect(readLamps(rest)).toMatchObject({ ok: false, reason: "renamed" });
-    expect(readLamps({ ...control, lampOwners: [{ ap: { id: 3 } }] })).toMatchObject({ reason: "renamed" });
+  it("rejects a missing position, owner ID or lens count anywhere in the snapshot", () => {
+    for (const bad of [{ point: null }, { id: undefined }, { mainLamps: 0 }, { hasArrow: 1 }]) {
+      expect(readHeads({ debugHeads: () => [head, { ...head, ...bad }] })).toMatchObject({
+        reason: "renamed",
+      });
+    }
   });
 });
 

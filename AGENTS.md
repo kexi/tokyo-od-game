@@ -23,9 +23,10 @@
 
 ## モデリング
 
-- 3D モデリングは Blender CLI を使用する（`blender --background --python scripts/blender/<name>.py`）。
-  手作業の .blend ではなくスクリプトを `scripts/blender/` に置き、いつでも同じものを再生成できるようにする。
-- 出力は glb で `public/models/` に置き、`assets/manifest.yml` に名前と用途を登録する（`tests/assetManifest.test.ts` が検証する）。
+- Web 版の描画は **WebGPU のみ**。このリポジトリの `src/gpu/` を使う。Three.js と WebGL は使わず、フォールバックも追加しない。
+- モデリング、再生成、レビューで Blender CLI を使わない。建物や設備の立体形状は、寸法と配置のルールから再現可能に生成する。既存の配布済みモデルはそのまま読み込める。
+- 建物を一様な直方体で済ませない。用途・階数・外形に応じて、斜めから輪郭と陰影が変わる庇・床板・手すり・窓まわりなどを作り込む。近景の情報量は遠景の描画負荷と切り分け、全方位から確認する。
+- ファイルとして出力するモデルは glb で `public/models/` に置き、`assets/manifest.yml` に名前と用途を登録する（`tests/assetManifest.test.ts` が検証する）。
 
 ## アセットの管理
 
@@ -34,7 +35,7 @@
 - `assets/` と `public/`（`public/data` のオープンデータを除く）に置くファイルは、すべて台帳 `assets/manifest.yml` に 1 件ずつ登録する。
   - 必須: `id`・`name`・`purpose`・`kind`・`files`・`made_by`・`source`・`license`・`used_by`。生成物は `generator`（スクリプトと justfile のレシピ）も書く。
   - 台帳に無いファイル、ファイルの無い台帳の行は `tests/assetManifest.test.ts`（`just check-assets`）で落ちる。
-- アセットは生成スクリプトから作る（モデルは `scripts/blender/`、テクスチャは `scripts/textures/`）。再生成のレシピを justfile に置き、手作業の一点物を作らない。
+- アセットは生成スクリプトから作る（テクスチャは `scripts/textures/`）。再生成のレシピを justfile に置き、手作業の一点物を作らない。
 - 外部から取り込むフォントなどは、取得元 URL を commit 固定にして SHA-256 を台帳の `remote` に記録する。
 - 出典とライセンスは台帳に書き、ゲーム内の出典表示（`src/game/credits.ts`）にも載せる。
 - 実在の団体・企業・人物のロゴ、紋章、名称、Google のストリートビュー・地図の画像は使わない。
@@ -51,13 +52,14 @@
    - ゲームが配置するなら `game: { kind }`（必要なら `pick`・`gameValue`）を書く。
 2. `just make-sign-registry`（registry.json・game.json・catalog.json を書き直す）。
 3. `just make-sign-textures`（図柄を registry.json から描く。既存の PNG がバイト一致のまま変わらないことも `git status` で見る）。
-4. `pnpm exec vitest run tests/signRegistry.test.ts tests/signPlacement.test.ts` と `just check-assets`。
+4. `just run-tests tests/signRegistry.test.ts tests/signPlacement.test.ts` と `just check-assets`。
 
 `just fetch-regs` で turn:lanes や通行禁止の規制時間（補助標識の文言）が変わったら `just rebuild-sign-assets`（レジストリ → 図柄 → どの定義にも無い図柄の削除）。
 
 ## スクリプト
 
-- `scripts/*.ts` は tsx で実行する（`pnpm exec tsx scripts/<name>.ts`、またはそれを呼ぶ just レシピ）。`node scripts/<name>.ts`（Node の型除去）は enum・パラメータプロパティなど型除去で消せない構文や、拡張子なしの import で止まるため使わない。
+- pnpm などの開発コマンドは直接実行せず、`just` 経由で実行する。再利用する操作は説明コメント付きのレシピにまとめる。
+- `scripts/*.ts` は just レシピから tsx で実行する。`node scripts/<name>.ts`（Node の型除去）は enum・パラメータプロパティなど型除去で消せない構文や、拡張子なしの import で止まるため使わない。
 
 ## ログ
 
@@ -70,14 +72,20 @@
 
 - 標識・信号・ランドマーク・高速道路・一般道の見た目は、視点表 `scripts/qa/views/<name>.json` で狙った物を毎周同じに撮って確かめる。`just serve-dev` を起動し、`just shoot-views signs`（名前は位置引数。base・port も位置引数で `just shoot-views signs "" http://localhost:5231/tokyo-od-game/`）で `.qa/views/<name>/round-NN/` に画像・各コマの JSON・コンタクトシート・run.json を書く。失敗したコマがあれば終了コード 1 で、その周は数えない（同じ番号で撮り直す）。
 - 指摘は `.qa/reviews/<name>/round-NN.jsonl` に書く。毎周、観点と見たコマを書いた `review` 行が要る。指摘は Critical / Warning / Info で、id は周をまたいで同じものを使う。閉じるのは `fixed`、または理由を `fix` に書いた `wontfix` だけ。`just check-convergence signs` で判定する。完全に撮れた周で Critical / Warning の新規 0 が 2 周続き、open の Critical / Warning が無く、数値の探りが範囲内なら止める。6 周で収束しなければ設計へ差し戻す。
-- 標識の全描画済み番号の見本は `just render-sign-review`（Blender、`.qa/signs/`）。
+- 標識も WebGPU で描いたゲーム画面を視点表 `signs` で確かめる。
 - カメラと対象の位置は開発ビルドの `window.__game.debug.camera` / `.targets` / `.signals` / `.settled`（`src/debug/viewHooks.ts`）で扱う。撮影スクリプトで private なフィールドを直接触らない。
+
+- 建物と路上設備の 360° レビューでは `just make-panorama-views` で 7 表から地上の視点を集める。`just shoot-views panorama-central` のように各地区を撮り、`just check-convergence panorama-central` で上記と同じ基準で判定する。`just make-panorama-album` で撮影済みの全方位を `.qa/panorama.html` にまとめ、初回と最新を見比べる。`just verify-webgpu` で実機の描画を検証する。
+- 信号機は `just shoot-views tokyo-junctions` で八重洲中央口前・大手町駅前・呉服橋を各 6 方向から撮り、`just check-convergence tokyo-junctions` で判定する。走行中の消失は静止画だけでは分からないため、道路の先読みをまたいで灯器と灯色が連続することも確かめる。
+- 仕上げに `just check-panorama-review` で全地区の撮影座標・方角・時刻と目視記録を再照合する。画像の抜けや最新周の未判定を残したまま収束と扱わない。手順と写真の扱いは [WebGPU の全周確認](knowledge/webgpu-street-review.md) を参照。
+- 東京駅周辺の比較は `just make-tokyo-footprints` → `just make-tokyo-views` でゲーム側の 500 地点を決め、同じ表のまま `tokyo-west`、`tokyo-east`、`tokyo-oblique`、`winter` を撮影・レビューする。`just make-tokyo-album` で初回と最新を比較し、最後に `just check-tokyo-review` で撮影位置と収束を確認する。
+- Street View の確認は手動の `just check-tokyo-coverage` と `just check-streetview-coverage` に分ける。鍵は macOS Keychain から実行時だけ読み、ゲーム、コマンド引数、ログ、成果物には含めない。比較できる範囲は [東京駅の検証](knowledge/tokyo-camera-and-snow.md) を参照。
 
 ## 高速道路データ
 
-- 高架の高速道路は `just make-expressway-data`（`scripts/expressway.ts`）で OSM から道路構造令の線形にコンパイルし、`public/data/expressway` に書く。法令値は `src/law/roadStandards.ts`（条文つき）、法令に無い仮定は `src/expressway/assumptions.ts`（未確認と明記）に分け、混ぜない。生成後は `pnpm exec vitest run tests/expresswayData.test.ts` で T1〜T10 を確かめる。詳細は [knowledge/expressway-generation.md](knowledge/expressway-generation.md)。
+- 高架の高速道路は `just make-expressway-data`（`scripts/expressway.ts`）で OSM から道路構造令の線形にコンパイルし、`public/data/expressway` に書く。法令値は `src/law/roadStandards.ts`（条文つき）、法令に無い仮定は `src/expressway/assumptions.ts`（未確認と明記）に分け、混ぜない。生成後は `just run-tests tests/expresswayData.test.ts` で T1〜T10 を確かめる。詳細は [knowledge/expressway-generation.md](knowledge/expressway-generation.md)。
 - データのフォルダは配信形式 v6（P2.7-4）: `meta.json` はタイルの索引、タイルにチャンク・その run の要約・入口、`report.json` にビルドの記録（診断・閉鎖・run の詳しい要約・block の `dataHash`）、`ledger.json` に許容の台帳。ゲームは `report.json`・`ledger.json` を読まない。テストと道具は `scripts/expresswayFiles.ts` だけで読む（`XW_DATA_DIR` で別のフォルダ）。
-- 作り直しの手順: `just make-expressway-data` → `just update-expressway-ledger`（データから事例を数え直し、台帳に追加しかしない）→ `pnpm exec vitest run`。台帳に `new`（未判断）が出たら、その事例の `status`・`cap`（類型ごとの必須欄は `src/expressway/ledger.ts` の `CAP_FIELDS`）・`reason`・必要なら `qa` を `public/data/expressway/ledger.json` に書いて判断し、もう一度 `just update-expressway-ledger` を掛ける（`report.json` の診断の `allowed` を台帳から書き直す。作り直しは要らない）。許可の規則そのものは `src/expressway/allowlist.ts`（run の ID は書かない）。GSI の街路で数える 3 類型（foot-side-join・street-lane-over-cut・lane-in-site）は、作り直したら探りを掛けて一覧を渡す: `just check-expressway-feet public/data/expressway "--cases <a>"`・`just check-hole-lanes public/data/expressway "--cases <b>"`・`just check-expressway-lanes public/data/expressway "--cases <c>"` → `just update-expressway-ledger public/data/expressway "--feet <a> --lanes <b> --site-lanes <c>"`。一覧を渡さないと、run の block が変わった事例は `new` に戻る（探りを掛けていない印）。
+- 作り直しの手順: `just make-expressway-data` → `just update-expressway-ledger`（データから事例を数え直し、台帳に追加しかしない）→ `just run-tests`。台帳に `new`（未判断）が出たら、その事例の `status`・`cap`（類型ごとの必須欄は `src/expressway/ledger.ts` の `CAP_FIELDS`）・`reason`・必要なら `qa` を `public/data/expressway/ledger.json` に書いて判断し、もう一度 `just update-expressway-ledger` を掛ける（`report.json` の診断の `allowed` を台帳から書き直す。作り直しは要らない）。許可の規則そのものは `src/expressway/allowlist.ts`（run の ID は書かない）。GSI の街路で数える 3 類型（foot-side-join・street-lane-over-cut・lane-in-site）は、作り直したら探りを掛けて一覧を渡す: `just check-expressway-feet public/data/expressway "--cases <a>"`・`just check-hole-lanes public/data/expressway "--cases <b>"`・`just check-expressway-lanes public/data/expressway "--cases <c>"` → `just update-expressway-ledger public/data/expressway "--feet <a> --lanes <b> --site-lanes <c>"`。一覧を渡さないと、run の block が変わった事例は `new` に戻る（探りを掛けていない印）。
   - `status` は `accepted`（受ける）・`wontfix`（理由つきで直さない）・`open`（直す予定の欠陥）。**`open` は継ぎ目の類型（`seam_step`・`seam_hole`・`merge_skipped`・`let_go`）だけに使う**: 診断から来る類型（重なり・`portal-open-cut`・`ramp-radius`・`layer-ambiguous`）を `open` にするとその診断が `allowed` にならず T10 が落ちる。
   - 件数が変わったら `budget` と見比べてから `just update-expressway-ledger public/data/expressway --write-budget` で締め直す。
 - 全域・出荷範囲の計測は `just measure-expressway-area <label> [range] [below] [flags]`（既定 ship・pruned。`public/data` は触らず `.cache/expressway-area/<label>/` に生成し、スコアカードを `.qa/expressway/<label>.report.json` に書く）、前後の比較は `just compare-expressway-reports <a> <b>`。OSM の抽出は `src/expressway/extract.ts` の時刻・SHA-256 に固定し、`.cache/osm/kanto-<時刻>.osm.pbf` の写しを読む（`just fetch-regs` が更新する kanto-latest とは別。違えば flags に `--accept-extract`）。基準のスコアカード `tests/fixtures/expresswayScorecard.ship.json` は出荷範囲かコンパイラを変えたら `--baseline` で作り直す。

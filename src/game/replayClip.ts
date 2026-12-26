@@ -1,5 +1,6 @@
 import { Quaternion, Vector3, type Object3D } from "../gpu";
 import type { LocalFrame } from "../geo/frame";
+import type { WeatherMoment } from "../world/environment";
 import type { BicycleVariant } from "../world/bicycleModel";
 import type { HumanColors } from "../world/human";
 import type { Frame } from "./replay";
@@ -49,8 +50,8 @@ export type ReplayClip = {
   onFoot: boolean;
   /** Per actor and sample: present (0/1), dx, dy, dz, yaw. */
   actors: Array<{ desc: ActorDesc; poses: Float32Array }>;
-  /** The game's date and time (epoch ms) and the rain, for the sky. */
-  moment: { ms: number; raining: boolean };
+  /** The game's date and time (epoch ms) and the sky at that moment. */
+  moment: WeatherMoment;
 };
 
 const CAR_STRIDE = 8;
@@ -67,7 +68,7 @@ export function cutClip(
   frames: readonly Frame[],
   at: number,
   frame: LocalFrame,
-  opts: { onFoot: boolean; moment: { ms: number; raining: boolean } },
+  opts: { onFoot: boolean; moment: WeatherMoment },
 ): ReplayClip | null {
   const span = frames.filter((f) => f.t >= at - CLIP_BEFORE_MS && f.t <= at + CLIP_AFTER_MS);
   const isCovered = span.length > 4 && span[span.length - 1].t >= at + CLIP_AFTER_MS - 200;

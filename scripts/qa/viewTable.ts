@@ -283,8 +283,8 @@ export type View = z.infer<typeof ViewSchema>;
 const lookShape = {
   /** The game's preset (?time=). */
   time: z.enum(["morning", "day", "evening", "night"]).optional(),
-  /** ?weather=: clear or rain (not おまかせ, which turns by itself). */
-  weather: z.enum(["clear", "rain"]).optional(),
+  /** ?weather=: clear, rain or fixed winter presets (not おまかせ, which turns by itself). */
+  weather: z.enum(["clear", "rain", "snow", "snowpack"]).optional(),
   /** The page's Math.random seed (?seed=): traffic, pedestrians, weather spells. */
   seed: z.number().int().nonnegative().optional(),
   /**

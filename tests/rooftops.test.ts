@@ -39,6 +39,7 @@ import {
   rooftopReach,
   Rooftops,
   standsIntoDeck,
+  type RooftopDeps,
   type RooftopSource,
 } from "../src/world/rooftops";
 import { ROOFTOP_PART_NAMES, ROOFTOP_PARTS, ROOFTOP_SPEC_PATH } from "../src/world/rooftopSpec";
@@ -504,7 +505,10 @@ const officeAt = (x: number, z: number, seed: number, size: Point = [20, 16]) =>
   seed,
   facts: KINDS[0],
 });
-async function stand(town: FakeTown, options: { isOff?: boolean } = {}) {
+async function stand(
+  town: FakeTown,
+  options: Pick<RooftopDeps, "isOff" | "facadeRelief" | "shopShades"> = {},
+) {
   const scene = new Scene();
   let current = frame;
   const rooftops = new Rooftops(scene, {
@@ -532,6 +536,92 @@ const setQuality = (rooftops: "full" | "simple" | "off") => {
 };
 
 describe("the things in the world", () => {
+  it("shows the destination's pillars and shop names immediately after a camera jump, then follows the roller", async () => {
+    setQuality("full");
+    const town = new FakeTown();
+    let shades: { x: number; y: number; z: number }[] = [];
+    const { run, camera, rooftops } = await stand(town, {
+      facadeRelief: true,
+      shopShades: () => shades,
+    });
+    run(1);
+    const shop = officeAt(300, 10, 214);
+    shop.facts = facts("店舗等併用住宅", 30, "商業地域", 8);
+    town.add([shop]);
+    camera.position.set(310, 2, 0);
+    run(1);
+    const before = rooftops.stats().drawn;
+    expect(before.shopFascia).toBeGreaterThan(0);
+    expect(before.facadeRelief).toBeGreaterThan(0);
+    shades = [{ x: 310, y: 0, z: 9.4 }];
+    run(1);
+    expect(rooftops.stats().drawn.facadeRelief).toBeLessThan(before.facadeRelief);
+  });
+
+  it("shows a delayed destination tile within the same refresh interval", async () => {
+    setQuality("full");
+    const town = new FakeTown();
+    const { run, camera, rooftops } = await stand(town, { facadeRelief: true });
+    run(1);
+    town.add([officeAt(0, 250, 77)]);
+    const readTile = town.roofsOf.bind(town);
+    const stream = { ready: false };
+    town.roofsOf = function* (scene: Object3D) {
+      while (!stream.ready) yield;
+      return yield* readTile(scene);
+    };
+    camera.position.z = 240;
+    run(1);
+    expect(rooftops.stats().pending).toBe(1);
+    stream.ready = true;
+    run(1);
+    expect(rooftops.stats().drawn.facadeRelief).toBeGreaterThan(0);
+  });
+
+  it("refreshes cached fronts across consecutive short camera jumps, even without a tile change", async () => {
+    setQuality("full");
+    const town = new FakeTown();
+    town.add([officeAt(10, 120, 77)]);
+    const { run, camera, rooftops } = await stand(town, { facadeRelief: true });
+    run(2);
+    expect(rooftops.stats().drawn.facadeRelief ?? 0).toBe(0);
+    camera.position.z = 43;
+    run(1);
+    expect(rooftops.stats().drawn.facadeRelief).toBeGreaterThan(0);
+    camera.position.z = 0;
+    run(1);
+    expect(rooftops.stats().drawn.facadeRelief ?? 0).toBe(0);
+    expect(rooftops.stats().tiles).toBe(1);
+  });
+
+  it("retains the normal tile polling interval while driving", async () => {
+    const town = new FakeTown();
+    const { camera, run, rooftops } = await stand(town);
+    run(1);
+    town.add([officeAt(60, 10, 77)]);
+    for (let i = 0; i < 10; i++) {
+      camera.position.x += 4;
+      run(1);
+    }
+    expect(rooftops.stats().tiles).toBe(0);
+    run(1);
+    expect(rooftops.stats().tiles).toBe(1);
+  });
+
+  it("keeps inferred roof equipment and railings off open canopies and surveyed tower tops", async () => {
+    const town = new FakeTown();
+    const canopy = officeAt(10, 10, 77);
+    const tower = officeAt(40, 10, 78);
+    canopy.shape.canopyHeight = 6;
+    canopy.shape.base = canopy.shape.y - 0.38;
+    tower.shape.measuredHeight = 160;
+    town.add([canopy, tower]);
+    const { rooftops, run, drawn } = await stand(town);
+    run();
+    expect(rooftops.list()).toHaveLength(2);
+    for (const roof of rooftops.list()) expect(roof.items).toHaveLength(0);
+    expect(drawn()).toHaveLength(0);
+  });
   it("draws a roof's things once its tile is read, and takes them away with the tile", async () => {
     const town = new FakeTown();
     const tile = town.add([officeAt(10, 10, 77)]);

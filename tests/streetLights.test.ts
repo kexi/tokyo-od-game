@@ -2,6 +2,8 @@ import { PhysicalLightingModel } from "../src/gpu";
 import { describe, expect, it } from "vitest";
 import { GRAPHICS } from "../src/device";
 import { LocalFrame } from "../src/geo/frame";
+import { CrosswalkMouths } from "../src/world/crosswalkMouths";
+import { KerbLine } from "../src/world/kerbLine";
 import { RoadGraph, type RoadLine } from "../src/world/roads";
 import {
   averageLux,
@@ -22,12 +24,24 @@ import {
   PLAZA_OWNS_FAR_LUX,
   puddleCover,
   puddleLevel,
+  roadBounce,
   rippleAmount,
   stations,
   StreetMaterial,
 } from "../src/world/streetLights";
 
 const frame = new LocalFrame(35.68, 139.76, 40);
+it("returns diffuse light from the illuminated road, with less on wet asphalt and more on snow", () => {
+  const lamp = { height: 10, candela: 1500 };
+  const dry = roadBounce(lamp, 0, 0);
+  expect(dry).toBeGreaterThan(0);
+  expect(roadBounce(lamp, 1, 0)).toBeLessThan(dry);
+  expect(roadBounce(lamp, 1, 1)).toBeGreaterThan(dry);
+  expect(roadBounce(lamp, 0, 1)).toBe(roadBounce(lamp, 1, 1));
+  expect(roadBounce({ ...lamp, height: 20 }, 0, 0)).toBeCloseTo(dry / 4);
+  expect(roadBounce({ ...lamp, candela: 0 }, 0, 1)).toBe(0);
+});
+
 const M_LON = 1 / 110_950 / Math.cos((35.68 * Math.PI) / 180);
 
 /** East–west street along lat 35.68 from x0 to x1 metres east of the origin. */
@@ -134,6 +148,48 @@ describe("placeLamps", () => {
     const crossX = graph.segments[1].pts[0].x;
     // Its own lamps stand 0.6 m behind its kerbs (8.6 m from its centreline); none inside.
     for (const l of placeLamps(graph)) expect(Math.abs(l.x - crossX) < 8 && Math.abs(l.z) < 150).toBe(false);
+  });
+});
+
+describe("lamps at the ends of traffic islands", () => {
+  const graph = new RoadGraph([street(0, 35, 9)], frame);
+  const [old] = placeLamps(graph);
+  const island = (halfWidth: number) =>
+    new KerbLine(
+      (x, z) => Math.abs(x - old.x - 1.5) < halfWidth && Math.abs(Math.abs(z) - Math.abs(old.z) - 1) < 0.6,
+      () => true,
+    );
+
+  it("moves the whole foot onto a nearby island missed by a perpendicular at the original site", () => {
+    const kerb = island(0.6);
+    const lamps = placeLamps(graph, { kerb });
+    expect(lamps).toHaveLength(1);
+    const [lamp] = lamps;
+    for (let k = 0; k < 16; k++) {
+      const a = (k * Math.PI) / 8;
+      expect(kerb.isPaving(lamp.x + 0.15 * Math.cos(a), lamp.z + 0.15 * Math.sin(a))).toBe(true);
+    }
+    expect(Math.hypot(lamp.x - old.x, lamp.z - old.z)).toBeLessThan(2);
+    expect(lamp).toMatchObject({ ax: old.ax, az: old.az, spec: old.spec, threshold: old.threshold });
+  });
+
+  it("leaves out the lamp when the island is too narrow or occupied by a crosswalk", () => {
+    expect(placeLamps(graph, { kerb: island(0.1) })).toHaveLength(0);
+    const mouths = new CrosswalkMouths([
+      { x: old.x + 1.5, z: old.z, ax: 1, az: 0, halfAlong: 0.9, halfAcross: 2 },
+    ]);
+    expect(placeLamps(graph, { kerb: island(0.6), mouths })).toHaveLength(0);
+  });
+
+  it("keeps roadside lamps on streets without paving and leaves safe shoulders alone", () => {
+    const narrow = new RoadGraph([street(0, 400, 4.3)], frame);
+    const bare = new KerbLine(
+      () => false,
+      () => true,
+    );
+    expect(placeLamps(narrow, { kerb: bare })).toEqual(placeLamps(narrow));
+    const clear = new KerbLine(island(0.6).isPaving, () => false);
+    expect(placeLamps(graph, { kerb: clear })).toEqual([old]);
   });
 });
 

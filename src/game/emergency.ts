@@ -7,6 +7,7 @@ import { sharedDraco } from "../render/draco";
 import { log } from "../log";
 import { JUMP_METRES } from "./motion";
 import { bodyMirrorsSky } from "./carPaint";
+import { detailVehicle } from "./vehicleDetail";
 import { createVehicle } from "./vehicleModels";
 
 export type ResponderKind = "ambulance" | "police";
@@ -88,6 +89,7 @@ let ambulanceModel: Group | null = null;
 export async function loadAmbulanceModel(): Promise<void> {
   const loader = new GLTFLoader().setDRACOLoader(sharedDraco());
   const gltf = await loader.loadAsync(`${import.meta.env.BASE_URL}models/ambulance.glb`);
+  detailVehicle(gltf.scene, "ambulance");
   gltf.scene.traverse((o) => {
     if (o instanceof Mesh) for (const m of [o.material].flat()) bodyMirrorsSky(m);
   });

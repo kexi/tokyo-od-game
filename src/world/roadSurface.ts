@@ -44,6 +44,7 @@ import { QUALITY } from "../device";
 import { FrameWork } from "../game/frameWork";
 import { roadGeometrySteps } from "./roadGeometrySteps";
 import { updateRoadGeometry } from "./roadGeometry";
+import { KerbLine } from "./kerbLine";
 import { laneCentreOffset, laneLeftEdge, laneWidth as laneWidthOf, sectionOf } from "./laneChange";
 import { SIGN, type AppliedRegulations, type LaneDirection } from "./regulations";
 import {
@@ -94,6 +95,7 @@ const RAIL_PIECE_M = 1.5;
 type SurfacePart = { geometry: BufferGeometry; material: StreetMaterial; order: number };
 
 type Builder = { pos: number[]; idx: number[]; uv?: number[]; st: number[] };
+type WhitePaint = Builder & { barsByApproach: Map<Segment, MarkingBar[]> };
 
 // 密粒度アスファルト textures (scripts/textures/asphalt_textures.py; 1 tile = 4 m), laid in world
 // XZ so every street shares one seamless surface without per-road UVs (the road geometry has none).
@@ -301,7 +303,7 @@ const arrowMaterials = new Map<string, StreetMaterial>();
  * approaching driver: up = farther along the lane.
  */
 function arrowMaterial(set: readonly LaneDirection[]): StreetMaterial {
-  const key = [...set].sort().join(",");
+  const key = set.toSorted().join(",");
   let m = arrowMaterials.get(key);
   if (m) return m;
   const canvas = document.createElement("canvas");
@@ -394,6 +396,7 @@ export class RoadSurface {
    * not sink under the asphalt over a ridge (shape rule L5). Null: on their rows only.
    */
   gridOf: GridOf | null = null;
+  kerb: KerbLine = KerbLine.none;
 
   constructor(
     private readonly scene: Scene,
@@ -427,6 +430,7 @@ export class RoadSurface {
   ): Promise<SurfacePart[]> {
     const draft = new RoadSurface(this.scene, surfaceAt);
     draft.gridOf = this.gridOf;
+    draft.kerb = this.kerb;
     // The holes too: without them the streets the game lays (main.ts, always through here) lidded
     // 麻布台's cut from end to end, the car hidden under the asphalt (2026-12-13).
     draft.cutAt = this.cutAt;
@@ -441,7 +445,12 @@ export class RoadSurface {
   ): Generator<void, SurfacePart[]> {
     const isSurveyed = regs?.hasMarkings ?? false;
     const road: Builder = { pos: [], idx: [], st: [] };
-    const whites: Builder = { pos: [], idx: [], st: [] };
+    const whites: WhitePaint = {
+      pos: [],
+      idx: [],
+      st: [],
+      barsByApproach: new Map(regs?.laneUse.map(({ seg }) => [seg, []])),
+    };
     const yellows: Builder = { pos: [], idx: [], st: [] };
     const digits = new Map<number, Builder>();
     const arrows = new Map<string, { set: LaneDirection[]; b: Builder }>();
@@ -461,7 +470,7 @@ export class RoadSurface {
       // Asphalt to the GSI 幅員's edge: where it includes the pavement, PLATEAU's pavements sit on
       // top (pavements.ts); the lanes and their lines take the carriageway inside it.
       yield* this.ribbon(road, graph, seg, 0, seg.length, 0, seg.line.width, 0);
-      const plan = planMarkings(graph, seg, regs);
+      const plan = planMarkings(graph, seg, regs, this.kerb);
       // The asphalt's rows just laid: the lines keep above it where it sags between them.
       const half = seg.line.width / 2;
       const street = ribbonRows(graph, seg, 0, seg.length, { left: half, right: half });
@@ -473,7 +482,6 @@ export class RoadSurface {
       yield* this.bars(whites, graph, seg, plan.bars);
     }
     if (regs && isSurveyed) yield* this.surveyed(whites, digits, graph, regs, approaches);
-    if (regs) yield* this.laneArrows(arrows, graph, regs, approaches);
     const panels: Builder = { pos: [], idx: [], st: [] };
     const rails: Builder = { pos: [], idx: [], st: [] };
     const grooves: Builder = { pos: [], idx: [], st: [] };
@@ -486,6 +494,7 @@ export class RoadSurface {
         const sAt = ap.dir === 1 ? ap.at : ap.seg.length - ap.at;
         yield* this.bars(whites, graph, ap.seg, [planStopLine(ap.seg, sAt, ap.dir)]);
       }
+    if (regs) yield* this.laneArrows(arrows, graph, regs, approaches, whites.barsByApproach);
     const parts: Array<[Builder, StreetMaterial, number]> = [
       [road, asphalt, 1],
       [whites, white, 2],
@@ -583,7 +592,10 @@ export class RoadSurface {
   }
 
   /** Painted strips across the street (停止線, 横断歩道 bars) from the plan. */
-  private *bars(b: Builder, graph: RoadGraph, seg: Segment, bars: readonly MarkingBar[]): Generator<void> {
+  private *bars(b: WhitePaint, graph: RoadGraph, seg: Segment, bars: readonly MarkingBar[]): Generator<void> {
+    // The previous junction's zebra may be synthetic. The surveyed crossings alone
+    // would leave the repeat arrow on its stripes on short blocks (千葉・妙見通り).
+    b.barsByApproach.get(seg)?.push(...bars);
     for (const bar of bars) yield* this.ribbon(b, graph, seg, bar.from, bar.to, bar.offset, bar.width, PAINT);
   }
 
@@ -664,7 +676,7 @@ export class RoadSurface {
 
   /** JARTIC 横断歩道 / 停止線 / speed numerals, plus stop lines at signals JARTIC lacks. */
   private *surveyed(
-    b: Builder,
+    b: WhitePaint,
     digits: Map<number, Builder>,
     graph: RoadGraph,
     regs: AppliedRegulations,
@@ -673,7 +685,7 @@ export class RoadSurface {
     const signalStops = approaches.filter((a) => a.kind === "signal");
     for (const c of regs.crossings) {
       yield;
-      yield* this.bars(b, graph, c.seg, planCrosswalk(c.seg, c.s));
+      yield* this.bars(b, graph, c.seg, planCrosswalk(c.seg, c.s, { graph, kerb: this.kerb }));
       // 横断歩道又は自転車横断帯あり (210): ◇ about 30 m and 50 m ahead of crossings without signals.
       const isSignalled = signalStops.some(
         (a) => a.a.clone().add(a.b).multiplyScalar(0.5).distanceTo(c.pos) < 30,
@@ -735,6 +747,7 @@ export class RoadSurface {
     graph: RoadGraph,
     regs: AppliedRegulations,
     approaches: Approach[],
+    barsByApproach: ReadonlyMap<Segment, readonly MarkingBar[]>,
   ): Generator<void> {
     for (const use of regs.laneUse) {
       yield;
@@ -743,17 +756,38 @@ export class RoadSurface {
       const laneWidth = laneWidthOf(seg, n);
       if (laneWidth < 2.2) continue;
       const stop = approaches.find((a) => a.seg === seg && a.dir === use.dir);
-      // Travel distance of the stop line along the approach; without one, near the junction.
-      const stopAt = stop ? stop.at : seg.length - 6;
+      const bars = barsByApproach.get(seg) ?? [];
+      // A generated crossing and its stop line can extend well beyond the fallback 6 m
+      // cut at either end of this block. Do not slide a repeat into the previous junction.
+      let stopAt = stop ? stop.at : seg.length - 6;
+      let first = 2;
+      if (!regs.hasMarkings) {
+        for (const bar of bars) {
+          const isStop = bar.kind === "stop";
+          if (!isStop) continue;
+          const s = (bar.from + bar.to) / 2;
+          const at = use.dir === 1 ? s : seg.length - s;
+          const isAhead = at > seg.length / 2;
+          if (isAhead) stopAt = Math.min(stopAt, at);
+          else first = Math.max(first, at);
+        }
+      }
       for (const back of [8, 38]) {
         const far = stopAt - back;
         const near = far - 5;
-        if (near < 2) continue;
+        const isBeforeBlock = near < first;
+        if (isBeforeBlock) continue;
         // Segment coordinates (s grows from → to); travel −1 runs the other way.
         const [a, z] = use.dir === 1 ? [near, far] : [seg.length - far, seg.length - near];
+        // Do not clip a direction off the symbol, or move the arrow into the preceding
+        // junction. A stop line on the opposite half of the road does not cover this row.
+        const overlaps = bars.some(
+          (bar) => bar.from < z && bar.to > a && (bar.kind === "crosswalk" || use.dir * bar.offset >= 0),
+        );
+        if (overlaps) continue;
         for (let k = 0; k < n; k++) {
           const set = use.lanes[k];
-          const key = [...set].sort().join(",");
+          const key = set.toSorted().join(",");
           const entry = arrows.get(key) ?? { set, b: { pos: [], idx: [], uv: [], st: [] } };
           arrows.set(key, entry);
           const offset = use.dir * laneCentreOffset(seg, k, n);

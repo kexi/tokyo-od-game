@@ -6,6 +6,7 @@ import { warn } from "../log";
 import { QUALITY } from "../device";
 import { sharedDraco } from "../render/draco";
 import { LandmarkEntrySchema, type LandmarkEntry } from "./landmarkEntry";
+import { fitLandmarkDetails, type LandmarkDetail } from "./landmarkDetails";
 import { wearLandmark } from "./landmarkWear";
 import { retireObject } from "../render/retire";
 
@@ -24,6 +25,7 @@ type Loaded = {
   entry: LandmarkEntry;
   root: Group;
   near: Object3D | null;
+  details: LandmarkDetail[];
   far: Object3D | null;
   materials: Map<string, Material>;
   mode: string | null;
@@ -165,6 +167,7 @@ export class Landmarks {
       const wantsNear = d < l.entry.farDistance;
       if (wantsNear && !l.near && !l.isLoadingNear) void this.loadNear(l);
       if (l.near) l.near.visible = wantsNear;
+      for (const { mesh, range } of l.details) mesh.visible = wantsNear && d < range;
       if (l.far) l.far.visible = !(wantsNear && l.near) && d < FAR_LIMIT;
       const widen = l.entry.widenFar === false ? 1 : Math.max(1, d / WIDEN_FROM);
       if (l.far) l.far.scale.set(widen, 1, widen);
@@ -185,6 +188,7 @@ export class Landmarks {
           entry,
           root,
           near: null,
+          details: [],
           far: null,
           materials: new Map(),
           mode: null,
@@ -216,6 +220,8 @@ export class Landmarks {
     const node = l.entry.nodes.near;
     const isFound = keepOnlyNode(near.scene, node);
     if (!isFound) warn("landmark_near_node_missing", { path: l.entry.model, node });
+    const needsDetails = isFound && !QUALITY.isMobile;
+    if (needsDetails) l.details = fitLandmarkDetails(near.scene);
     l.near = near.scene;
     l.root.add(near.scene);
     this.applyMode(l);

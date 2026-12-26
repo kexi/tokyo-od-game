@@ -10,6 +10,8 @@ verified:
   - { by: process:vitest, at: 2026-10-04T19:20:00Z }
   - { by: process:vitest, at: 2026-10-04T20:40:00Z }
   - { by: process:naga, at: 2026-10-04T20:40:00Z }
+  - { by: process:vitest, at: 2026-12-26T03:37:10Z }
+  - { by: process:headless-chrome-cdp, at: 2026-12-26T03:30:25Z }
 sources:
   - id: van-dongen-2008
     resource: https://www.proun-game.com/Oogst3D/CODING/InteriorMapping/InteriorMapping.pdf
@@ -37,14 +39,22 @@ sources:
 
 `src/world/facade.ts` の 1 つのマテリアルだけで描く。描画呼び出し・頂点は変えていない（テクスチャ取得は 1 回、2026-12-22 に傷みを重ねてから PC で 3 回）。[^session-shots] main（WebGL）では MeshStandardMaterial の onBeforeCompile で GLSL を差し込み、webgpu ブランチでは同じ計算を TSL で書いた MeshStandardNodeMaterial（`FacadeMaterial`）にしている（下の表は両方の差し込み位置）。
 
-| 処理           | GLSL（main）の差し込み位置                                | TSL（webgpu）の入れ先                          | 内容                                                                                                        |
-| -------------- | --------------------------------------------------------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| 窓の判定と点灯 | `color_fragment` の後                                     | `colorNode`（外壁の変数を property に入れる）  | 1 タイル 4×4 窓（3.2 m × 3.5 m）。窓 ID = ベイ番号（576 m 周期で折り返す）・階・壁の向き・建物の tint       |
-| ガラス         | `roughnessmap`/`metalnessmap`/`normal_fragment_maps` の後 | `roughnessNode`・`metalnessNode`・`normalNode` | 窓は roughness 0.07、カーテンウォール（office_glass）は 0.04・metalness 0.65・板ガラスごとに ±1° 程度の傾き |
-| 点灯した窓     | `emissivemap_fragment` の後                               | `emissiveNode`                                 | 近くは部屋、遠くは平らな光。ガラスの反射分（Schlick、F0 0.04 / 0.2）を引く                                  |
-| 地面際         | `aomap_fragment` の後                                     | 照明モデル（`ambientOcclusion` を上書き）      | 間接光を高さ 2.6 m までで最大 65 % 減、街路の谷で 20 % 減。直接光は泥はね分だけ（1 m まで 18 %）            |
+| 処理           | GLSL（main）の差し込み位置                                | TSL（webgpu）の入れ先                          | 内容                                                                                                                         |
+| -------------- | --------------------------------------------------------- | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| 窓の判定と点灯 | `color_fragment` の後                                     | `colorNode`（外壁の変数を property に入れる）  | 1 タイル 4×4 窓（3.2 m × 3.5 m）。窓 ID = ベイ番号（576 m 周期で折り返す）・階・壁の向き・建物の tint                        |
+| ガラス         | `roughnessmap`/`metalnessmap`/`normal_fragment_maps` の後 | `roughnessNode`・`metalnessNode`・`normalNode` | 一般窓の roughness は 0.057〜0.16。カーテンウォール（office_glass）の metalness は 0.46〜0.77、板ガラスごとに ±1° 程度の傾き |
+| 点灯した窓     | `emissivemap_fragment` の後                               | `emissiveNode`                                 | 近くは部屋、遠くは平らな光。ガラスの反射分（Schlick、F0 0.04 / 0.2）を引く                                                   |
+| 地面際         | `aomap_fragment` の後                                     | 照明モデル（`ambientOcclusion` を上書き）      | 間接光を高さ 2.6 m までで最大 65 % 減、街路の谷で 20 % 減。直接光は泥はね分だけ（1 m まで 18 %）                             |
 
 毎フレーム `main.ts` の 1 行（`buildings.setFacadeClock(env.now(), env.wetness)`）で、ゲーム時刻の点灯割合（スタイル 8 種＋路面店）、濡れ具合、テレビのちらつき用の秒を uniform に入れる。webgpu ブランチではこれらは共有の render グループの uniform で、render ごとに 1 回の転送で全タイルに届く。
+
+## 棟ごとの仕上げ（2026-12-26）
+
+PLATEAU の用途・階数・高さなどを使う地区ルールで外壁の種類を決める。同じ種類の棟でも色調・ガラスのコーティング・光沢・ブラインドに差を付けるため、`src/world/facadeFinish.ts` は既存の gml:id 由来の値を頂点で展開する。大きな三角形の中で補間した後の値をハッシュに渡すと視点移動で模様がちらつく。近景と遠景は同じ色調を使い、近くでだけパネルの折り返しと目地による陰影、ブラインドの細い羽根を描く。個々の棟に実際に使われた材質や色は推定している。
+
+窓の開口部が各升で揃うオフィス 3 種だけ、外壁画像の読み始めを 1 スパン・1 階の整数倍ずらす。3.2 m の窓割、手すり、店や室外機の位置は変えない。八重洲の第 1 周 `s12--p458` と `s20--p090` では、低層の `apartment_small` の左右のカーテンが同じ平面に隣接して黒い L 字に見えた。画像読込時に中央のサッシのマスクと陰影、布のひだを補ってから全段の縮小画像を作る。`tests/facade.test.ts` で 16 個の開口の中心が不透明になり両脇のガラスと周辺の外壁が残ることを確認した。
+
+東京駅周辺の PLATEAU で壁のない建物と高さ 4 m 以下を除いた 523 棟を抽出した。ガラス 66、コンクリート 113、タイル 116 の各群で、用途・外壁種類・店の有無・棟の色調を格納した値が群内で重複せず、各群に 16 通りの画像の開始位置があった。全地域で一意とは限らない。WebGPU の実機で建物と車をカーブミラーに映した際にも外壁シェーダーを検査した。
 
 ## 壁と屋根の傷み（2026-12-22）
 

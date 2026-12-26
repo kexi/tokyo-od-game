@@ -5,7 +5,9 @@ import type { Messages } from "./ja";
  * the SNS stays 「Y」. zh-TW / zh-HK browsers get this too until a Traditional dictionary exists.
  */
 export const zh: Messages = {
-  "app.title": "严守法令 TOKYO OPEN DRIVE",
+  "app.title": "严守法令 TOKYO OPEN DRIVE｜畅游东京23区的3D驾驶游戏",
+  "app.description":
+    "驾车穿过雪中的丸之内，欣赏东京站的红砖站房。遵守交通信号和限速，探索用东京都开放数据和PLATEAU三维城市模型呈现的东京23区。使用支持WebGPU的浏览器即可游玩。",
   "title.badge": "严守法令",
   "title.tagline": "严守交通法规，驾车畅行东京 23 区 —— 东京都开放数据 × PLATEAU 3D 城市模型",
   "title.startPlace": "出发地点",
@@ -696,6 +698,10 @@ export const zh: Messages = {
   "weather.label.auto": "自动",
   "weather.label.clear": "晴",
   "weather.label.rain": "雨",
+  "weather.label.snow": "降雪",
+  "weather.label.snowpack": "积雪",
+  "weather.title.snow": "正在下雪，路面湿滑",
+  "weather.title.snowpack": "雪已停，路面仍有积雪",
   "weather.button.real": "实况",
   "weather.title.real": "日本气象厅 AMeDAS 的实况",
   "weather.title.auto": "晴天和雨天不时交替",
@@ -1326,7 +1332,7 @@ export const zh: Messages = {
   "credits.h.plateau": "3D 城市模型",
   "credits.link.plateauSite": "PLATEAU 网站",
   "credits.plateau.source":
-    "来源：国土交通省 {site}“3D 城市模型（Project PLATEAU）东京都・神奈川县・埼玉县・千叶县”（建筑物 LOD1）与“3D 城市模型（Project PLATEAU）东京都”（道路 LOD2 的人行道与安全岛），经加工制作",
+    "来源：国土交通省 {site}“3D 城市模型（Project PLATEAU）东京都・神奈川县・埼玉县・千叶县”（建筑物 LOD1）与“3D 城市模型（Project PLATEAU）东京都”（道路 LOD2 的人行道与安全岛、东京站周边的建筑物 LOD2），经加工制作",
   "credits.plateau.drawn":
     "（外墙的窗户与颜色、人行道铺装与路缘石高度由游戏绘制。路面与高架的纹理由游戏程序生成，仅参考了桥梁模型的颜色与尺寸。）",
   "credits.plateau.zones":

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   BoxGeometry,
   Color,
+  DataTexture,
   DirectionalLight,
   Group,
   InstancedMesh,
@@ -20,7 +21,7 @@ import {
   Vector4,
   WebGPURenderer,
 } from "../src/gpu";
-import { float, int, positionLocal, uniformArray, varying, vec4 } from "../src/gpu/shader";
+import { float, int, positionLocal, texture, uniformArray, varying, vec2, vec4 } from "../src/gpu/shader";
 
 // The renderer against a device that only writes down what it is told: which draws a scene becomes,
 // what the shaders read for each of them, and what every pass loads and stores.
@@ -123,7 +124,8 @@ function fakeDevice() {
 let gpu: ReturnType<typeof fakeDevice>;
 let renderer: WebGPURenderer;
 const camera = new PerspectiveCamera(60, 1, 0.1, 100);
-const target = new RenderTarget(8, 8, { samples: 4 });
+let target: RenderTarget;
+let box: BoxGeometry;
 
 beforeEach(async () => {
   vi.stubGlobal("GPUShaderStage", { VERTEX: 1, FRAGMENT: 2 });
@@ -137,6 +139,8 @@ beforeEach(async () => {
   });
   for (const name of ["HTMLCanvasElement", "ImageBitmap", "HTMLImageElement"]) vi.stubGlobal(name, class {});
   gpu = fakeDevice();
+  target = new RenderTarget(8, 8, { samples: 4 });
+  box = new BoxGeometry(1, 1, 1);
   vi.stubGlobal("navigator", {
     gpu: {
       requestAdapter: async () => ({ requestDevice: async () => gpu.device }),
@@ -150,7 +154,6 @@ beforeEach(async () => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-const box = new BoxGeometry(1, 1, 1);
 const paint = (color = 0xffffff) => new MeshBasicMaterial({ color });
 const at = (mesh: Mesh, x: number, z: number) => {
   mesh.position.set(x, 0, z);
@@ -187,6 +190,38 @@ describe("the draws a scene becomes", () => {
     expect(calls.setPipeline).toBe(1);
   });
 
+  it("keeps explicit order boundaries even with identical geometry and material", () => {
+    const s = new Scene();
+    const material = paint();
+    const a = at(new Mesh(box, material), 1, -7);
+    const b = at(new Mesh(box, material), 2, -2);
+    a.renderOrder = -1;
+    s.add(b, a);
+    renderer.render(s, camera);
+    const { draws } = gpu.passes[0];
+    expect(draws.map((d) => d.instances)).toEqual([1, 1]);
+    expect(draws.map((d) => places(0, d)[0][0])).toEqual([1, 2]);
+    a.renderOrder = 0;
+    renderer.render(s, camera);
+    expect(gpu.passes[1].draws.map((d) => d.instances)).toEqual([2]);
+  });
+
+  it("does not leave holes in the model stream for explicitly instanced meshes", () => {
+    const s = new Scene();
+    const m = paint();
+    const many = new InstancedMesh(box, m, 4);
+    many.frustumCulled = false;
+    many.renderOrder = -1;
+    s.add(many, at(new Mesh(box, m), 1, -4), at(new Mesh(box, m), 2, -3));
+    renderer.render(s, camera);
+    const { draws } = gpu.passes[0];
+    expect(draws[1].first).toBe(0);
+    expect(places(0, draws[1])).toEqual([
+      [2, -3],
+      [1, -4],
+    ]);
+  });
+
   it("keeps materials apart, with their own values", () => {
     const scene = new Scene();
     scene.add(at(new Mesh(box, paint(0xff0000)), 0, -4), at(new Mesh(box, paint(0x0000ff)), 1, -4));
@@ -198,6 +233,25 @@ describe("the draws a scene becomes", () => {
       [1, 0, 0],
       [0, 0, 1],
     ]);
+  });
+
+  it("preserves different displacement textures when batching the same caster geometry", () => {
+    const scene = new Scene();
+    const sun = new DirectionalLight(0xffffff, 1);
+    sun.castShadow = true;
+    sun.position.set(0, 5, 0);
+    scene.add(sun, sun.target);
+    for (const x of [0, 1]) {
+      const material = new NodeMaterial();
+      const pixels = new DataTexture(new Uint8Array([x * 255, 0, 0, 255]), 1, 1);
+      material.positionNode = positionLocal.add(texture(pixels).sample(vec2(0.5, 0.5)).level(float(0)).xyz);
+      const mesh = at(new Mesh(box, material), x, -3);
+      mesh.castShadow = true;
+      scene.add(mesh);
+    }
+    renderer.shadowMap.enabled = true;
+    renderer.render(scene, camera);
+    expect(gpu.passes[0].draws.map((draw) => draw.instances)).toEqual([1, 1]);
   });
 
   it("keeps transparent meshes back to front, whatever they share", () => {

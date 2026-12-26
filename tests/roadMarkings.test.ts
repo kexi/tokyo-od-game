@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { LocalFrame } from "../src/geo/frame";
+import { KerbLine } from "../src/world/kerbLine";
 import {
   CENTRE_LINE_DIMENSIONS,
   MARKING_DIMENSIONS,
@@ -66,6 +67,66 @@ const centre = (width: number, opts: Partial<Pick<Segment, "lanes" | "noOvertake
   const { graph, seg } = street(width, opts);
   return planMarkings(graph, seg, surveyed).lines.find((l) => l.kind === "centre");
 };
+
+function gofuku() {
+  const { graph, seg } = street(40, { lanes: 3 });
+  seg.line.section = {
+    lanes: 3,
+    laneWidth: 3.25,
+    shoulderL: 0.5,
+    shoulderR: 0.5,
+    median: 0,
+    basis: "jartic",
+  };
+  const { pos } = graph.sample(seg, 100);
+  const plan = (kerb: KerbLine) => planCrosswalk(seg, 100, { graph, kerb });
+  return { pos, plan, base: planCrosswalk(seg, 100) };
+}
+
+describe("横断歩道 across a wide apron beside the travel lanes", () => {
+  it("keeps the original 22 bars on 呉服橋's 20.5 m section and reaches the asymmetric kerbs", () => {
+    const { plan, base, pos } = gofuku();
+    const paving = (x: number) => x < pos.x - 17.85 || x > pos.x + 13.48;
+    const bars = plan(new KerbLine(paving, (x) => !paving(x)));
+    expect(base).toHaveLength(22);
+    expect(bars.slice(3, -8)).toEqual(base);
+    expect(bars.at(-1)!.offset + MARKING.crosswalkBar / 2).toBeCloseTo(16.875);
+    expect(bars[0].offset - MARKING.crosswalkBar / 2).toBeCloseTo(-12.375);
+  });
+
+  it("keeps the old width if paving, asphalt or a continuous connection within 幅員 is missing", () => {
+    const { plan, base, pos } = gofuku();
+    const distance = (x: number) => Math.abs(x - pos.x);
+    const paving = (x: number) => distance(x) >= 17;
+    expect(plan(KerbLine.none)).toEqual(base);
+    expect(plan(new KerbLine(paving))).toEqual(base);
+    expect(
+      plan(
+        new KerbLine(
+          () => false,
+          () => true,
+        ),
+      ),
+    ).toEqual(base);
+    expect(
+      plan(
+        new KerbLine(
+          (x) => distance(x) > 20,
+          () => true,
+        ),
+      ),
+    ).toEqual(base);
+    expect(plan(new KerbLine(paving, (x) => distance(x) < 13 || distance(x) > 14))).toEqual(base);
+  });
+
+  it("stops before a projecting corner at the far end of the stripes and leaves the unknown side alone", () => {
+    const { plan, base, pos } = gofuku();
+    const paving = (x: number, z: number) => pos.x - x >= 16 - 2 * (pos.z - z);
+    const bars = plan(new KerbLine(paving, () => true));
+    expect(bars.slice(0, base.length)).toEqual(base);
+    expect(bars.at(-1)!.offset + MARKING.crosswalkBar / 2).toBeCloseTo(11.475);
+  });
+});
 
 describe("MarkingPlan (src/world/roadMarkings.ts)", () => {
   it("stops the inside line of a right-angled bend where it meets the next segment's, not past it", () => {

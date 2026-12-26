@@ -8,18 +8,13 @@
  * high (the deck from 秋葉原ダイビル to UDX) stood across the 25 m street between them, and the
  * 総武線 platform roofs (232 × 26 m, 20 m high) stood on the ground as long walls.
  *
- * How: every vertex of such a building below its top less OPEN_SLAB.value is raised to that height,
- * along the ellipsoid's up. The LOD1 walls are single quads from the ground to the roof, so this keeps
- * a closed box (walls, roof and floor), only shorter. A low one (a carport, a small canopy) whose slab
- * would leave less than CLEARANCE_HEIGHT (構造令 第12条, 4.5 m) under it is left as it is: no car
- * drives under it anyway, and a slab at knee height would only be a bar to hit.
+ * Each LOD1 wall is a single quad between the roof and the ground. Moving its lower vertices
+ * up to the underside preserves a closed mesh. A low roof over a road gets the shallow fascia
+ * only when it still leaves CLEARANCE_HEIGHT free underneath.
  *
- * Only one that a street runs under (a GSI ground centreline, not an expressway's, crosses its
- * outline) or an elevated railway runs through (a station's platform roof up on the viaduct, which
- * railViaducts.ts draws) is raised: openOverStreets. The others stay solid, as LOD1 draws them: a slab
- * with nothing under it floats in the air where LOD1 has no columns and no viaduct (the 料金所 roofs by
- * the 汐留 and 浜崎橋 ramps, 2026-12-13, after the first version raised every 無壁舎), while a deck over
- * a street floating is what lets the street through.
+ * A separate pedestrian canopy may stand away from the carriageway. Its original height
+ * goes to the near detail batch for posts and beams. Never put a post on a road or a rail
+ * right of way. Short carports and undrawn rail infrastructure keep their original shapes.
  *
  * Run on the tile's geometry before the façade preparation (buildingFacadePlugin.ts), so the walls,
  * the ECEF copy the landmark cut reads, and the colliders built from the triangles all see the slab.
@@ -44,6 +39,11 @@ export const OPEN_SLAB: Assumption<number> = {
   reason:
     "未確認。LOD1 は屋根の高さしか持たず、床版・屋根の厚さはデータに無い。歩道橋・デッキの桁と高欄、駅の上屋の屋根が遠目に板に見える厚さとして決めた",
 };
+
+const supported = new WeakMap<BufferGeometry, Map<number, number>>();
+export const canopyHeight = (geometry: BufferGeometry, id: number) => supported.get(geometry)?.get(id);
+// A shallow fascia and steel beams. A walkway does not need the road deck's deep girder.
+export const CANOPY_SLAB = 0.38;
 
 /** PLATEAU's bldg:class for a building with no walls (codelist: 3003 普通無壁舎, 3004 堅ろう無壁舎). */
 export function isOpenClass(value: unknown): boolean {
@@ -78,6 +78,7 @@ export function liftOpenStructures(
   matrixWorld: Matrix4,
   open: Uint8Array,
   undersides?: Map<number, number>,
+  canopies?: Uint8Array,
 ): number {
   const ids = geometry.getAttribute("_batchid") ?? geometry.getAttribute("_feature_id_0");
   const pos = geometry.getAttribute("position");
@@ -98,7 +99,8 @@ export function liftOpenStructures(
   const highest = new Map<number, [number, number, number]>();
   for (let i = 0; i < n; i++) {
     const id = ids.getX(i);
-    if (open[id] !== 1) continue;
+    const selected = open[id] === 1 || canopies?.[id] === 1;
+    if (!selected) continue;
     const h = world[i * 3] * up.x + world[i * 3 + 1] * up.y + world[i * 3 + 2] * up.z;
     height[i] = h;
     low.set(id, Math.min(low.get(id) ?? Infinity, h));
@@ -108,15 +110,26 @@ export function liftOpenStructures(
   }
   const floors = new Map<number, number>();
   for (const [id, top] of high) {
-    const floor = top - OPEN_SLAB.value;
-    const isClear = floor - low.get(id)! >= CLEARANCE_HEIGHT.value;
-    if (!isClear) continue;
+    const span = top - low.get(id)!;
+    const pedestrian = canopies?.[id] === 1 && !open[id];
+    // The convex hull of a concave portico can include the end of a street. Give
+    // those low roofs a shallow fascia too, while keeping full driving clearance.
+    const shallow = pedestrian || span < OPEN_SLAB.value + CLEARANCE_HEIGHT.value;
+    const depth = shallow ? CANOPY_SLAB : OPEN_SLAB.value;
+    const eligible = pedestrian ? span >= 2.8 && span <= 22 : span >= depth + CLEARANCE_HEIGHT.value;
+    if (!eligible) continue;
+    if (pedestrian) {
+      const map = supported.get(geometry) ?? new Map<number, number>();
+      map.set(id, span);
+      supported.set(geometry, map);
+    }
+    const floor = top - depth;
     floors.set(id, floor);
     if (!undersides) continue;
     // The slab's underside as a height over the ellipsoid (the local frame's): its highest point's
-    // height less OPEN_SLAB.
+    // height less the slab thickness.
     const top3 = highest.get(id)!;
-    undersides.set(id, ecefToGeodetic(top3[0], top3[1], top3[2]).h - OPEN_SLAB.value);
+    undersides.set(id, ecefToGeodetic(top3[0], top3[1], top3[2]).h - depth);
   }
   if (floors.size === 0) return 0;
   const back = matrixWorld.clone().invert();
@@ -135,6 +148,18 @@ export function liftOpenStructures(
 
 /** [lon, lat]. */
 export type LonLat = [number, number];
+export type IslandCheck = (hull: LonLat[]) => Promise<boolean>;
+
+/** A complete roof on one raised island. Corners alone miss a notch or a road in a hole. */
+export function islandCovers(hull: LonLat[], rings: number[][]): boolean {
+  const simple = hull.length >= 3 && rings.length === 1 && rings[0].length >= 6;
+  if (!simple) return false;
+  const ring = rings[0];
+  const outline: LonLat[] = [];
+  for (let i = 0; i < ring.length; i += 2) outline.push([ring[i], ring[i + 1]]);
+  const inside = hull.every(([x, y]) => isInside(outline, x, y));
+  return inside && !crossesLine(hull, [{ coords: [...ring, ring[0], ring[1]] }]);
+}
 
 /**
  * Each 無壁舎's outline seen from above: the convex hull (lon/lat) of its vertices. Why a hull, not
@@ -367,6 +392,8 @@ export async function openOverStreets(
   ways: WaysOf = gsiWays,
   drawsMonorailAt: (lat: number, lon: number) => boolean = isSuspendedMonorailAt,
   stations?: Map<number, LonLat[]>,
+  canopies?: Uint8Array,
+  isOnIsland?: IslandCheck,
 ): Promise<Uint8Array | null> {
   const hulls = openHulls(geometry, matrixWorld, open);
   if (hulls.size === 0) return null;
@@ -389,13 +416,29 @@ export async function openOverStreets(
     // Only one the track runs along (MONORAIL_ROOF_SHARE): one it only clips stays solid, as below.
     const isMonorailRoof =
       crossesLine(hull, drawnMonorails) && alongShare(hull, drawnMonorails) >= MONORAIL_ROOF_SHARE;
-    const isOverWay = crossesLine(hull, streets) || crossesLine(hull, viaducts) || isMonorailRoof;
+    const overRail = crossesLine(hull, viaducts) || isMonorailRoof;
+    const overStreet = crossesLine(hull, streets);
     // An undrawn one's (Tokyo's 特殊鉄道), or a drawn one clipping it: nothing carries a slab there, so
     // it stays solid, standing in for the station, as the stations on rail viaducts did before
     // railViaducts.ts drew them.
     const isUnderMonorail =
       crossesLine(hull, undrawnMonorails) || (crossesLine(hull, drawnMonorails) && !isMonorailRoof);
-    if (!isOverWay || isUnderMonorail) continue;
+    if (isUnderMonorail) continue;
+    // One GSI line represents both carriageways of a divided avenue. A roof standing
+    // entirely on its surveyed median is a pedestrian shelter, even on that centreline.
+    const onIsland = !overRail && overStreet && canopies && isOnIsland && (await isOnIsland(hull));
+    const besideRoad = !overRail && (!overStreet || onIsland);
+    if (besideRoad) {
+      // Only long, walkable shelters. A small awning has no room for a row of piers.
+      const candidate =
+        canopies &&
+        hull.length >= 3 &&
+        hull.some((a) =>
+          hull.some((b) => Math.hypot((a[0] - b[0]) * M_PER_DEG_LON, (a[1] - b[1]) * M_PER_DEG_LAT) >= 7),
+        );
+      if (candidate) canopies[id] = 1;
+      continue;
+    }
     if (isMonorailRoof) stations?.set(id, hull);
     lift[id] = 1;
     count++;

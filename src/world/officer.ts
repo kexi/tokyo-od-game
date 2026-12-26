@@ -2,6 +2,7 @@ import { Group, Mesh, MeshStandardMaterial, type Material, type Object3D } from 
 import { GLTFLoader } from "../gpu/gltf";
 import { warn } from "../log";
 import { BodyPose, prepareBody, wearBody } from "./body";
+import { detailClothing } from "./clothDetail";
 import { createJoints, type HumanModel } from "./human";
 import { sharedDraco } from "../render/draco";
 
@@ -94,6 +95,7 @@ export async function loadOfficerModels(): Promise<void> {
     (Object.keys(FILES) as OfficerKind[]).map(async (kind) => {
       try {
         const gltf = await loader.loadAsync(`${import.meta.env.BASE_URL}${FILES[kind]}`);
+        detailClothing(gltf.scene);
         const extras = gltf.scene.userData as { police?: PoliceExtras };
         registerOfficer(kind, gltf.scene, extras.police ?? {});
       } catch (error) {
