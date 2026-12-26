@@ -39,7 +39,8 @@ export const PATROL_LABEL: Record<PatrolKind, string> = {
 const UNMARKED_TAIL_MS = 6000;
 export type PatrolEvent = "pursuit" | "callout" | "ticket" | "lost" | null;
 
-const SIGHT = 100; // m: how far an officer in the car notices a violation ahead on a clear road
+const SIGHT = 70; // m: shared with the Mac patrol when no line-of-sight probe is available
+const CLEAR_SIGHT = 100; // m: use the longer range only when buildings can occlude the driver
 const SIGHT_NEAR = 25; // m: noticed in any direction (mirrors, side windows)
 const FIELD_DEG = 75; // half the field of view ahead the officers watch beyond SIGHT_NEAR
 const FIELD = Math.cos((FIELD_DEG * Math.PI) / 180);
@@ -264,7 +265,8 @@ export class PolicePatrol {
     const dx = p.x - here.x;
     const dz = p.z - here.z;
     const d = Math.hypot(dx, dz);
-    const isBeyond = d > SIGHT || Math.abs(p.y - here.y) > SURFACE_GATE + 0.08 * d;
+    const reach = sight ? CLEAR_SIGHT : SIGHT;
+    const isBeyond = d > reach || Math.abs(p.y - here.y) > SURFACE_GATE + 0.08 * d;
     if (isBeyond) return false;
     const yaw = this.car.yaw();
     const inView = d < SIGHT_NEAR || dx * Math.sin(yaw) + dz * Math.cos(yaw) > FIELD * d;

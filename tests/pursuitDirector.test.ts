@@ -427,6 +427,7 @@ describe("patrol coverage and pursuit on the road", () => {
     expect(unit.position.z).toBeLessThan(470);
     expect(unit.position.x).toBeLessThan(0);
     const ahead = unit.position.clone().addScaledVector(forward, -90);
+    expect(unit.sees(ahead)).toBe(false);
     expect(unit.sees(ahead, () => true)).toBe(true);
     expect(unit.sees(ahead, () => false)).toBe(false);
     expect(unit.sees(unit.position.clone().addScaledVector(forward, 90))).toBe(false);
